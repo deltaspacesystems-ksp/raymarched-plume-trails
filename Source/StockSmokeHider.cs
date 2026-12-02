@@ -3,21 +3,34 @@ using UnityEngine;
 
 namespace RaymarchedPlumeTrails
 {
-    // Hides the particle smoke the engine parts bring themselves (stock and part-pack EFFECTS such as PlumeParty's "trail" and "Fume"
-    // emitters) while the new trail is on: otherwise a thin dotted thread of stock smoke hangs between the flame and the start of our
-    // trail, and the two kinds of smoke sit on top of each other. Only the RENDERERS of particle systems whose names say smoke are switched
-    // off, every frame (the effect code turns the emitters back on with the throttle, it does not touch the renderers): the flames (Waterfall
-    // meshes, "blaze" particles), sparks, debris and the sound stay. Switched back on at once when the option or the new trail goes off.
+    // Hide an engine's particles only after its replacement trail is submitted.
 #if !EXPLOSIONS_ONLY
     [KSPAddon(KSPAddon.Startup.Flight, false)]
 #endif
+    [DefaultExecutionOrder(110)]
     public class StockSmokeHider : MonoBehaviour
     {
         private static readonly string[] SmokeWords = { "smoke", "trail", "fume", "vapor", "vapour", "contrail", "dust" };
         private static readonly string[] KeepWords = { "flame", "fire", "blaze", "spark", "chunk", "flare", "glow", "shock" };
 
-        private readonly List<ParticleSystemRenderer> hidden = new List<ParticleSystemRenderer>();
+        private static readonly Dictionary<uint, float> replacements = new Dictionary<uint, float>();
+        private readonly Dictionary<ParticleSystemRenderer, uint> candidates = new Dictionary<ParticleSystemRenderer, uint>();
+        private readonly HashSet<ParticleSystemRenderer> hidden = new HashSet<ParticleSystemRenderer>();
+        private readonly List<ParticleSystemRenderer> toRestore = new List<ParticleSystemRenderer>();
         private float nextScan;
+
+        internal static void ReportReplacement(uint partId)
+        {
+            if (SmokeTuning.HideStockSmoke)
+                replacements[partId] = Time.fixedTime;
+        }
+
+        private static bool HasReplacement(uint partId)
+        {
+            float last;
+            return replacements.TryGetValue(partId, out last) &&
+                Time.fixedTime - last <= Mathf.Max(2f * Time.fixedDeltaTime, 0.08f);
+        }
 
         private static bool IsSmoke(Transform t, Transform partRoot)
         {
@@ -33,7 +46,7 @@ namespace RaymarchedPlumeTrails
 
         private void Scan()
         {
-            hidden.Clear();
+            candidates.Clear();
             List<Vessel> vs = FlightGlobals.VesselsLoaded;
             if (vs == null) return;
             for (int v = 0; v < vs.Count; v++)
@@ -46,30 +59,61 @@ namespace RaymarchedPlumeTrails
                     if (part == null || part.FindModuleImplementing<ModuleEngines>() == null) continue;
                     ParticleSystemRenderer[] rs = part.GetComponentsInChildren<ParticleSystemRenderer>(true);
                     for (int i = 0; i < rs.Length; i++)
-                        if (rs[i] != null && IsSmoke(rs[i].transform, part.transform)) hidden.Add(rs[i]);
+                        if (rs[i] != null && IsSmoke(rs[i].transform, part.transform)) candidates[rs[i]] = part.flightID;
                 }
             }
         }
 
-        private void Restore()
+        private void Restore(ParticleSystemRenderer renderer)
         {
-            for (int i = 0; i < hidden.Count; i++) if (hidden[i] != null) hidden[i].enabled = true;
+            if (renderer != null) renderer.enabled = true;
+            hidden.Remove(renderer);
+        }
+
+        private void RestoreAll()
+        {
+            foreach (ParticleSystemRenderer renderer in hidden)
+                if (renderer != null) renderer.enabled = true;
             hidden.Clear();
         }
 
         private void LateUpdate()
         {
             bool on = SmokeTuning.HideStockSmoke && SmokeTuning.NewTrail && ModSettings.Enabled;
-            if (!on) { if (hidden.Count > 0) Restore(); nextScan = 0f; return; }
+            if (!on || HalfResSmokeRenderer.TrailDrawFrame != Time.frameCount)
+            {
+                RestoreAll();
+                if (!on) nextScan = 0f;
+                return;
+            }
             if (Time.time >= nextScan)
             {
-                Restore();                    // a part that left (staged, destroyed) must not keep a hidden renderer
                 Scan();
                 nextScan = Time.time + 2f;
             }
-            for (int i = 0; i < hidden.Count; i++) if (hidden[i] != null) hidden[i].enabled = false;
+
+            toRestore.Clear();
+            foreach (ParticleSystemRenderer renderer in hidden)
+            {
+                uint partId;
+                if (renderer == null || !candidates.TryGetValue(renderer, out partId) || !HasReplacement(partId))
+                    toRestore.Add(renderer);
+            }
+            foreach (ParticleSystemRenderer renderer in toRestore) Restore(renderer);
+
+            foreach (KeyValuePair<ParticleSystemRenderer, uint> entry in candidates)
+            {
+                ParticleSystemRenderer renderer = entry.Key;
+                if (renderer == null || !renderer.enabled || !HasReplacement(entry.Value)) continue;
+                hidden.Add(renderer);
+                renderer.enabled = false;
+            }
         }
 
-        private void OnDestroy() { Restore(); }
+        private void OnDestroy()
+        {
+            RestoreAll();
+            replacements.Clear();
+        }
     }
 }
