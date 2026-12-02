@@ -90,7 +90,7 @@ namespace RaymarchedPlumeTrails
             mb.SetVector("_PlumeF", new Vector4((float)System.Math.Min(s.tanLip, 3.0), (float)s.oxygen, (float)System.Math.Min(s.PR, 60.0), (float)(2.0 / System.Math.Max(s.gamma - 1.0, 0.05))));
             mb.SetVector("_PlumeD", new Vector4((float)(ch.sootLoading * l.sootScale * SmokeTuning.PlumeSootScale), (float)ch.afterburn, (float)(ch.emissivityGas * l.gasBoost), exposure));
             mb.SetVector("_PlumeE", new Vector4(seed, steps, (float)s.Uc, timeOverride));
-            mb.SetVector("_PlumeJ", kind == PropellantKind.Solid ? new Vector4(0.55f, 0.9f, 0f, 0f) : (kind == PropellantKind.Kerolox ? new Vector4(0.12f, 0.25f, 0f, 0f) : Vector4.zero));
+            mb.SetVector("_PlumeJ", new Vector4(kind == PropellantKind.Solid ? 0.55f : (kind == PropellantKind.Kerolox ? 0.12f : 0f), 0f, 0f, 0f));      // sparks only
             if (kind == PropellantKind.Solid) l.after = new Color(1f, 0.70f, 0.40f, 1f);        // a solid motor burns cream-white (alumina) with an orange fringe
             mb.SetColor("_PlumeCoreCol", l.core);
             mb.SetColor("_PlumeRimCol", l.rim);

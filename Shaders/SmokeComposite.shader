@@ -21,6 +21,57 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
         // over-operator is One / OneMinusSrcAlpha rather than SrcAlpha / OneMinusSrcAlpha
         Blend One OneMinusSrcAlpha
 
+        CGINCLUDE
+        #include "UnityCG.cginc"
+
+        sampler2D _MainTex;
+        float4 _MainTex_TexelSize;
+        sampler2D_float _CameraDepthTexture;
+
+        float SceneEyeDepth(float2 uv)
+        {
+            return min(LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uv)), 15000.0);
+        }
+
+        // Use real texel centers and choose by depth before reading the smoke.
+        float4 SampleSmokeByDepth(float2 uv, out float2 sampleUv, out bool depthEdge)
+        {
+            float2 texel = abs(_MainTex_TexelSize.xy);
+            float2 grid = uv / texel - 0.5;
+            float2 firstCenter = (floor(grid) + 0.5) * texel;
+            float targetDepth = SceneEyeDepth(uv);
+            float nearDepth = targetDepth, farDepth = targetDepth;
+            float bestDifference = 1e20, bestDistance = 1e20;
+            sampleUv = uv;
+
+            [unroll] for (int n = 0; n < 4; n++)
+            {
+                float2 offset = float2(n % 2, n / 2);
+                float2 candidate = clamp(firstCenter + offset * texel, 0.5 * texel, 1.0 - 0.5 * texel);
+                float depth = SceneEyeDepth(candidate);
+                nearDepth = min(nearDepth, depth);
+                farDepth = max(farDepth, depth);
+                float difference = abs(depth - targetDepth);
+                float2 delta = (candidate - uv) / texel;
+                float distanceSquared = dot(delta, delta);
+                if (difference < bestDifference || (difference == bestDifference && distanceSquared < bestDistance))
+                {
+                    bestDifference = difference;
+                    bestDistance = distanceSquared;
+                    sampleUv = candidate;
+                }
+            }
+
+            depthEdge = farDepth - nearDepth > max(0.2, targetDepth * 0.03);
+            if (!depthEdge)
+            {
+                sampleUv = clamp((floor(uv / texel) + 0.5) * texel, 0.5 * texel, 1.0 - 0.5 * texel);
+                return tex2D(_MainTex, uv);
+            }
+            return tex2D(_MainTex, sampleUv);
+        }
+        ENDCG
+
         Pass
         {
             CGPROGRAM
@@ -28,9 +79,6 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             #pragma fragment frag
             #include "UnityCG.cginc"
 
-            sampler2D _MainTex;
-            float4 _MainTex_TexelSize; // .xy = 1/width, 1/height of the HALF-res buffer
-            sampler2D_float _CameraDepthTexture;
             // global, set from HalfResSmokeRenderer: overall smoke opacity slider
             float _PlumeOpacity;
 
@@ -50,36 +98,9 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
 
             fixed4 frag(v2f i) : SV_Target
             {
-                float2 texel = _MainTex_TexelSize.xy;
-
-                // depth this full-res pixel actually belongs to
-                float targetDepth = min(LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, i.uv)), 15000.0);
-
-                // the four half-res texels around it, and the scene depth each of them
-                // was rendered against
-                float2 uvs[4];
-                uvs[0] = i.uv + float2(-0.5, -0.5) * texel;
-                uvs[1] = i.uv + float2( 0.5, -0.5) * texel;
-                uvs[2] = i.uv + float2(-0.5,  0.5) * texel;
-                uvs[3] = i.uv + float2( 0.5,  0.5) * texel;
-
-                float bestDiff = 1e20;
-                int best = 0;
-                for (int s = 0; s < 4; s++)
-                {
-                    float d = min(LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uvs[s])), 15000.0);
-                    float diff = abs(d - targetDepth);
-                    if (diff < bestDiff) { bestDiff = diff; best = s; }
-                }
-
-                // Where all four agree on depth there is no edge to protect, so take the
-                // smooth bilinear sample; only fall back to the single nearest texel where
-                // they disagree, which is exactly where point sampling avoids a halo.
-                fixed4 smooth = tex2D(_MainTex, i.uv);
-                fixed4 nearest = tex2D(_MainTex, uvs[best]);
-                float edge = saturate(bestDiff * 0.5);
-                // premultiplied source, so scaling every channel is the correct fade
-                return lerp(smooth, nearest, edge) * _PlumeOpacity;
+                float2 sampledUv;
+                bool depthEdge;
+                return SampleSmokeByDepth(i.uv, sampledUv, depthEdge) * _PlumeOpacity;
             }
             ENDCG
         }
@@ -106,9 +127,6 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             #pragma fragment fragResolve
             #include "UnityCG.cginc"
 
-            sampler2D _MainTex;
-            float4 _MainTex_TexelSize;   // the LOW-res current frame
-            sampler2D_float _CameraDepthTexture;
             sampler2D_float _PlumeAux;   // x = sum(distance * weight), y = sum(weight)
             sampler2D _PlumeHistory;     // last frame's resolved result, full resolution
             float4 _PlumeHistory_TexelSize;
@@ -131,32 +149,6 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 o.pos = UnityObjectToClipPos(v.vertex);
                 o.uv = v.texcoord;
                 return o;
-            }
-
-            // The same depth-aware upsample the plain composite uses, so silhouettes of the
-            // rocket do not grow a halo when the current frame is stretched to full size.
-            float4 CurrentSample(float2 uv)
-            {
-                float2 texel = _MainTex_TexelSize.xy;
-                float targetDepth = min(LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uv)), 15000.0);
-
-                float2 uvs[4];
-                uvs[0] = uv + float2(-0.5, -0.5) * texel;
-                uvs[1] = uv + float2( 0.5, -0.5) * texel;
-                uvs[2] = uv + float2(-0.5,  0.5) * texel;
-                uvs[3] = uv + float2( 0.5,  0.5) * texel;
-
-                float bestDiff = 1e20;
-                int best = 0;
-                for (int s = 0; s < 4; s++)
-                {
-                    float d = min(LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uvs[s])), 15000.0);
-                    float diff = abs(d - targetDepth);
-                    if (diff < bestDiff) { bestDiff = diff; best = s; }
-                }
-                float4 smooth = tex2D(_MainTex, uv);
-                float4 nearest = tex2D(_MainTex, uvs[best]);
-                return lerp(smooth, nearest, saturate(bestDiff * 0.5));
             }
 
             // Catmull-Rom (sharpness 0.5) in 5 taps: the history is resampled without the blur of a bilinear fetch (that blur, repeated every frame, softens the smoke)
@@ -185,14 +177,20 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             float4 fragResolve(v2f i) : SV_Target
             {
                 float2 uv = i.uv;
-                float4 cur = CurrentSample(uv);
-                if (_PlumeHistoryValid < 0.5) return cur;
+                float2 sampledUv;
+                bool depthEdge;
+                float4 cur = SampleSmokeByDepth(uv, sampledUv, depthEdge);
+                if (_PlumeHistoryValid < 0.5 || depthEdge) return cur;
+
+                // No valid volume on this ray means there is no position to reproject.
+                float4 aux = tex2D(_PlumeAux, sampledUv);
+                if (aux.y <= 1e-4) return cur;
 
                 // 3x3 neighbourhood of the CURRENT frame, read at texel centres. History
                 // is clamped into this range: anything the current frame does not support
                 // (smoke that has moved on, an edge that has been uncovered) is thrown away
                 // instead of smeared behind as a ghost.
-                float2 texel = _MainTex_TexelSize.xy;
+                float2 texel = abs(_MainTex_TexelSize.xy);
                 float2 base = (floor(uv / texel) + 0.5) * texel;
                 float4 nmin = cur, nmax = cur, m1 = float4(0, 0, 0, 0), m2 = float4(0, 0, 0, 0);
                 for (int y = -1; y <= 1; y++)
@@ -206,26 +204,16 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                     }
                 }
 
-                // Reproject. Pixels with no smoke have nothing to place, so they look up
-                // their own position; the clamp then removes whatever history disagrees.
-                float2 uvPrev = uv;
-                float4 aux = tex2D(_PlumeAux, uv);
-                if (aux.y > 1e-4)
-                {
-                    float dist = aux.x / aux.y;
-                    float2 p11_22 = float2(unity_CameraProjection._11, unity_CameraProjection._22);
-                    float2 p13_23 = float2(unity_CameraProjection._13, unity_CameraProjection._23);
-                    float3 viewRay = float3((uv * 2.0 - 1.0 - p13_23) / p11_22, -1.0);
-                    float3 vpos = normalize(viewRay) * dist;
-                    float3 vprev = mul(_PlumeReprojView, float4(vpos, 1.0)).xyz;
-                    if (-vprev.z > 0.05)
-                    {
-                        float2 ndc = (vprev.xy / -vprev.z) * p11_22 + p13_23;
-                        uvPrev = ndc * 0.5 + 0.5;
-                    }
-                    // the smoke itself moved (it grew): where this point of it was a frame ago, from the volume pass
-                    uvPrev += aux.zw / aux.y;
-                }
+                // Reproject the ray that supplied the volume depth, then apply only
+                // its displacement to the destination UV to keep subpixel detail.
+                float dist = aux.x / aux.y;
+                float2 p11_22 = float2(unity_CameraProjection._11, unity_CameraProjection._22);
+                float2 p13_23 = float2(unity_CameraProjection._13, unity_CameraProjection._23);
+                float3 viewRay = float3((sampledUv * 2.0 - 1.0 - p13_23) / p11_22, -1.0);
+                float3 vprev = mul(_PlumeReprojView, float4(normalize(viewRay) * dist, 1.0)).xyz;
+                if (-vprev.z <= 0.05) return cur;
+                float2 projectedUv = (vprev.xy / -vprev.z * p11_22 + p13_23) * 0.5 + 0.5;
+                float2 uvPrev = uv + (projectedUv - sampledUv) + aux.zw / aux.y;
                 if (any(uvPrev < 0.0) || any(uvPrev > 1.0)) return cur;
 
                 float4 histRaw = SampleHistoryCR(uvPrev);

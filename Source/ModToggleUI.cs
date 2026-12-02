@@ -47,6 +47,7 @@ namespace RaymarchedPlumeTrails
                 iconOff = MakeIcon(new Color(0.35f, 0.35f, 0.35f));
             }
             GameEvents.onGUIApplicationLauncherReady.Add(AddButton);
+            if (ApplicationLauncher.Ready) AddButton();      // started later than the toolbar (a reloaded DLL): the event will not come again
         }
 
         private void OnDestroy()
@@ -314,6 +315,16 @@ namespace RaymarchedPlumeTrails
         private const float LeftW = 150f;
         private float scrollTo = -1f;          // a section button was clicked: scroll there on the next layout
 
+        private void Update()
+        {
+            if ((Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && Input.GetKeyDown(KeyCode.B))
+                AssetLoader.ReloadShaders();
+            if ((Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && Input.GetKeyDown(KeyCode.N))
+                HotReloadSupport.Request();
+            if ((Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) && Input.GetKeyDown(KeyCode.L))
+                LightProbe.Request();
+        }
+
         private void OnGUI()
         {
             if (!showWindow || EveCalibOverlay.DumpFrames > 0) return;
@@ -474,7 +485,7 @@ namespace RaymarchedPlumeTrails
                 SmokeTuning.NewTrailGlow = SSlider("Glow of the hot exhaust", SmokeTuning.NewTrailGlow, 0f, 4f, "F2");
                 SmokeTuning.NewTrailMaxRadius = SSlider("Width of old smoke (m)", SmokeTuning.NewTrailMaxRadius, 20f, 200f, "F0");
                 SmokeTuning.NewTrailLife = SSlider("Lifetime (s)", SmokeTuning.NewTrailLife, 30f, 900f, "F0");
-                SmokeTuning.TrailOnlySolid = STog(SmokeTuning.TrailOnlySolid, "Trail only from solid boosters (off: every engine leaves it)", null);
+                SmokeTuning.TrailOnlySolid = STog(SmokeTuning.TrailOnlySolid, "Trail only from solid boosters (off: fuel-specific trails)", null);
                 SmokeTuning.NewTrailEndAltitude = SSlider("Trail ends at altitude (km, 0 = no limit)", SmokeTuning.NewTrailEndAltitude, 0f, 100f, "F0");
                 SmokeTuning.NewTrailShadow = STog(SmokeTuning.NewTrailShadow, "Casts a shadow on the ground", null);
                 SmokeTuning.HideStockSmoke = STog(SmokeTuning.HideStockSmoke, "Hide the engines' own particle smoke", "Engine parts often bring a particle smoke of their own; it would hang between the flame and the trail.");
@@ -527,6 +538,10 @@ namespace RaymarchedPlumeTrails
             Sec(0, "Config & debug");
             SmokeTuning.DebugLogging = Tog(SmokeTuning.DebugLogging, " Verbose log");
             SmokeTuning.DebugBox = Tog(SmokeTuning.DebugBox, " Debug: show march box (purple) / ran-out rays (red)");
+            SmokeTuning.TrailSpatialIndex = Tog(SmokeTuning.TrailSpatialIndex, " Trail spatial index");
+            SmokeTuning.TrailLightRayCulling = Tog(SmokeTuning.TrailLightRayCulling, " Trail light-ray culling");
+            SmokeTuning.TrailDepthSlices = Tog(SmokeTuning.TrailDepthSlices, " Trail depth slices (skip empty space)");
+            SmokeTuning.TrailCostDebug = Tog(SmokeTuning.TrailCostDebug, " Trail cost view (R steps, G candidates, B noise evaluations)");
             SmokeTuning.ShadowCastDebug = Slider("Cast shadow debug", SmokeTuning.ShadowCastDebug, 0f, 5f);
             if (Btn("Print values to log")) PrintValues();
             if (Btn("Save settings now (they are also saved when the window closes)")) SmokeTuningConfig.Save();
@@ -541,7 +556,7 @@ namespace RaymarchedPlumeTrails
                 SmokeTuning.NewTrailMaxRadius = Slider("  end radius (m)", SmokeTuning.NewTrailMaxRadius, 10f, 300f);
                 SmokeTuning.NewTrailGrowTau = Slider("  growth time (s)", SmokeTuning.NewTrailGrowTau, 2f, 200f);
                 SmokeTuning.NewTrailLife = Slider("  life (s)", SmokeTuning.NewTrailLife, 20f, 1200f);
-                SmokeTuning.TrailOnlySolid = Tog(SmokeTuning.TrailOnlySolid, " Trail only from solid boosters (off: every engine leaves it)");
+                SmokeTuning.TrailOnlySolid = Tog(SmokeTuning.TrailOnlySolid, " Trail only from solid boosters (off: fuel-specific trails)");
                 SmokeTuning.NewTrailEndAltitude = Slider("  trail ends at altitude (km, 0 = no limit)", SmokeTuning.NewTrailEndAltitude, 0f, 100f);
                 SmokeTuning.NewTrailFadeLength = Slider("  thins out over (km below that)", SmokeTuning.NewTrailFadeLength, 1f, 50f);
                 if (Vis("trail by engine type"))
@@ -560,6 +575,7 @@ namespace RaymarchedPlumeTrails
                     SmokeTuning.TrailDensNuclear = Slider("    nuclear: smoke", SmokeTuning.TrailDensNuclear, 0f, 1.5f);
                     SmokeTuning.TrailSizeNuclear = Slider("    nuclear: width", SmokeTuning.TrailSizeNuclear, 0.2f, 1.5f);
                 }
+                SmokeTuning.NewTrailSoftDensity = Tog(SmokeTuning.NewTrailSoftDensity, "  soft density law (off = classic: the column of smoke is the extinction, firm edge)");
                 SmokeTuning.NewTrailDensityK = Slider("  column of smoke (density x radius)", SmokeTuning.NewTrailDensityK, 1f, 30f);
                 SmokeTuning.NewTrailErosion = Slider("  erosion depth", SmokeTuning.NewTrailErosion, 0.2f, 1f);
                 SmokeTuning.NewTrailSharpness = Slider("  edge sharpness", SmokeTuning.NewTrailSharpness, 0f, 0.98f);
@@ -570,12 +586,29 @@ namespace RaymarchedPlumeTrails
                 SmokeTuning.NewTrailLightReach = Slider("  light march length (radii)", SmokeTuning.NewTrailLightReach, 0.3f, 3f);
                 SmokeTuning.NewTrailSkyOcc = Slider("  dark undersides (sky light blocked above)", SmokeTuning.NewTrailSkyOcc, 0f, 1f);
                 SmokeTuning.NewTrailEngineLight = Slider("  light of the engine flame", SmokeTuning.NewTrailEngineLight, 0f, 5f);
+                SmokeTuning.NewTrailLod = Slider("  level of detail of the rendering far away (0 = off, 1 = default, more = coarser)", SmokeTuning.NewTrailLod, 0f, 4f);
+                SmokeTuning.NewTrailNoiseMip = Slider("  noise filtered to the step of the ray (0 = off, 0.25 = default; more = softer)", SmokeTuning.NewTrailNoiseMip, 0f, 2f);
+                SmokeTuning.NewTrailMergeNozzles = Tog(SmokeTuning.NewTrailMergeNozzles, "  merge close nozzles into one column (off = every nozzle its own trail)");
+                if (Vis("trail geometry dump") && GUILayout.Button("    Dump the trail geometry + screenshot to PluginData (Ctrl+Shift+T; press while the bug is visible)")) TrailDump.Request();
+                if (Vis("reload shaders bundle") && GUILayout.Button("    Reload the shaders from the bundle file (Ctrl+Shift+B; for development)")) AssetLoader.ReloadShaders();
+                if (Vis("reload dll plugin") && GUILayout.Button("    Reload the DLL from PluginData/HotReload (Ctrl+Shift+N; needs HotReloadKSP; for development)")) HotReloadSupport.Request();
+                SmokeTuning.NewTrailJetPush = Slider("  push of the jet on the fresh smoke (1 = jet law, 0 = off)", SmokeTuning.NewTrailJetPush, 0f, 2f);
+                SmokeTuning.NewTrailRise = Slider("  heat lifts the smoke (m/s)", SmokeTuning.NewTrailRise, 0f, 3f);
+                SmokeTuning.NewTrailLively = Slider("  liveliness (swirl of the column)", SmokeTuning.NewTrailLively, 0f, 3f);
                 SmokeTuning.NewTrailWobble = Slider("  wobble of the width and meander (0 = straight cone)", SmokeTuning.NewTrailWobble, 0f, 2f);
                 SmokeTuning.NewTrailGlow = Slider("  glow of the hot exhaust", SmokeTuning.NewTrailGlow, 0f, 6f);
                 SmokeTuning.NewTrailPowder = Tog(SmokeTuning.NewTrailPowder, "  powdery fringe at the edge (off by default)");
                 if (SmokeTuning.NewTrailPowder) SmokeTuning.NewTrailDust = Slider("    powdery fringe amount", SmokeTuning.NewTrailDust, 0f, 1.5f);
                 SmokeTuning.NewTrailRoot = Tog(SmokeTuning.NewTrailRoot, "  grows out of the flame (root)");
+                SmokeTuning.NewTrailTailSeconds = Slider("  faint smoke after SRB burnout: how long (s, 0 = off)", SmokeTuning.NewTrailTailSeconds, 0f, 90f);
+                SmokeTuning.NewTrailTailDensity = Slider("  faint smoke after SRB burnout: density (share of the burning trail)", SmokeTuning.NewTrailTailDensity, 0.02f, 0.5f);
+                SmokeTuning.NewTrailRootWidth = Slider("  root width at the nozzle (1 = old; lower = does not swell over the bell)", SmokeTuning.NewTrailRootWidth, 0.2f, 1.2f);
                 SmokeTuning.NewTrailShadow = Tog(SmokeTuning.NewTrailShadow, "  casts a shadow on the ground (strength: Cast shadow settings)");
+                SmokeTuning.NewTrailLightEverySample = Tog(SmokeTuning.NewTrailLightEverySample, "  own light for each sample of see-through smoke (off = reuse: faster, flat plates)");
+                SmokeTuning.NewTrailShadowMap = Tog(SmokeTuning.NewTrailShadowMap, "  shadow maps (cascades from the sun; off = a ray to the sun for every pixel)");
+                SmokeTuning.NewTrailFarShadow = Slider("  smoke far toward the sun shades the trail (0 = off)", SmokeTuning.NewTrailFarShadow, 0f, 2f);
+                SmokeTuning.NewTrailAerial = Tog(SmokeTuning.NewTrailAerial, "  Atmospheric haze on the trail");
+                if (Vis("light measurement eve") && GUILayout.Button("    Measure the light (EVE clouds + scene) to PluginData/light_probe (Ctrl+Shift+L; look down at the ground)")) LightProbe.Request();
                 SmokeTuning.NewTrailCloudShadow = Tog(SmokeTuning.NewTrailCloudShadow, "  Shadows of EVE's volumetric clouds on the trail");
                 if (SmokeTuning.NewTrailCloudShadow) SmokeTuning.NewTrailCloudShadowStrength = Slider("    cloud shadow strength", SmokeTuning.NewTrailCloudShadowStrength, 0f, 2f);
                 SmokeTuning.EveCalibOverlay = Tog(SmokeTuning.EveCalibOverlay, "    EVE cloud shadow calibration: red where the trail sees cloud shadow on the ground (camera under the clouds, look down)");

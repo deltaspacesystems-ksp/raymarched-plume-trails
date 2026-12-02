@@ -26,6 +26,98 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
         // fraction in the shell, w = fraction * 0.5 clamped to lightVolumeZClamp. _TrEveMap still flips the axes (developer check; 0 = the found mapping).
         // ======================================================================================================================================================
         CGINCLUDE
+        // Enumerate the intersected blocks in the same order as the full scan.
+        int PopBlock(inout uint2 mask)
+        {
+            if (mask.x != 0u)
+            {
+                int b = firstbitlow(mask.x);
+                mask.x &= mask.x - 1u;
+                return b;
+            }
+            int b = firstbitlow(mask.y);
+            mask.y &= mask.y - 1u;
+            return b + 32;
+        }
+
+        StructuredBuffer<float4> _TrSpatial;    // (min.xyz, escape index), (max.xyz, leaf block ID or -1)
+        int _TrSpatialCount;
+
+        uint2 AllTrailBlocks(int count)
+        {
+            int high = max(count - 32, 0);
+            return uint2(count >= 32 ? 0xffffffffu : (1u << count) - 1u,
+                         high >= 32 ? 0xffffffffu : (1u << high) - 1u);
+        }
+
+        void AddTrailBlock(inout uint2 mask, int id)
+        {
+            if (id < 32) mask.x |= 1u << id;
+            else mask.y |= 1u << (id - 32);
+        }
+
+        bool RayBoxOverlaps(float3 o, float3 d, float3 boxMin, float3 boxMax, float maxDistance)
+        {
+            float entry = 0.0, exit = maxDistance;
+            [unroll] for (int axis = 0; axis < 3; axis++)
+            {
+                float direction = d[axis];
+                if (abs(direction) < 1e-8)
+                {
+                    // Check the whole interval for almost parallel rays.
+                    float last = o[axis] + direction * maxDistance;
+                    if (max(o[axis], last) < boxMin[axis] || min(o[axis], last) > boxMax[axis]) return false;
+                    continue;
+                }
+                float a = (boxMin[axis] - o[axis]) / direction;
+                float b = (boxMax[axis] - o[axis]) / direction;
+                entry = max(entry, min(a, b));
+                exit = min(exit, max(a, b));
+                if (entry > exit) return false;
+            }
+            return true;
+        }
+
+        uint2 TrailRayCandidates(float3 o, float3 d, float maxDistance, int blockCount)
+        {
+            if (_TrSpatialCount <= 0) return AllTrailBlocks(blockCount);
+            uint2 mask = uint2(0u, 0u);
+            int node = 0;
+            [loop] while (node < _TrSpatialCount)
+            {
+                float4 lower = _TrSpatial[node * 2], upper = _TrSpatial[node * 2 + 1];
+                if (!RayBoxOverlaps(o, d, lower.xyz, upper.xyz, maxDistance))
+                {
+                    node = (int)lower.w;
+                    continue;
+                }
+                if (upper.w >= 0.0) AddTrailBlock(mask, (int)upper.w);
+                node++;
+            }
+            return mask;
+        }
+
+        uint2 TrailLightCandidates(float3 p, float reach, int blockCount)
+        {
+            if (_TrSpatialCount <= 0) return AllTrailBlocks(blockCount);
+            uint2 mask = uint2(0u, 0u);
+            int node = 0;
+            float reachSquared = reach * reach;
+            [loop] while (node < _TrSpatialCount)
+            {
+                float4 lower = _TrSpatial[node * 2], upper = _TrSpatial[node * 2 + 1];
+                float3 offset = p - clamp(p, lower.xyz, upper.xyz);
+                if (dot(offset, offset) > reachSquared)
+                {
+                    node = (int)lower.w;
+                    continue;
+                }
+                if (upper.w >= 0.0) AddTrailBlock(mask, (int)upper.w);
+                node++;
+            }
+            return mask;
+        }
+
         sampler3D directLightVolume;
         float4x4 worldToParaboloid;
         float innerLightVolumeRadius;
@@ -34,40 +126,121 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
         float4 _TrEve;              // x = strength (0 = off), yzw = the planet centre (world)
         float4 _TrEveMap;           // x = swap x/y, y = flip x, z = flip y, w = flip z (each 0 or 1)
 
-        // the share of the sun light that gets through EVE's clouds to the world point wp (1 = no cloud / outside the volume)
-        float EveCloudLight(float3 wp, float3 sunW)
+        float4 ambientVolumeZClamp;
+
+        // where the volume is read for the point wp: below the cloud base it holds nothing, the point is moved along dir up to the base
+        // (the point is inside the inner sphere: the far root), the clouds are all ahead of it
+        float3 EveShellPoint(float3 wp, float3 dir)
         {
-            if (_TrEve.x <= 0.0 || outerLightVolumeRadius <= innerLightVolumeRadius) return 1.0;
-            float3 c = _TrEve.yzw;
-            float3 rel = wp - c;
-            float r = length(rel);
-            if (r > outerLightVolumeRadius) return 1.0;                   // above the clouds
-            float3 p = wp;
-            if (r < innerLightVolumeRadius)
-            {
-                // below the shell: up to its base along the sun (the point is inside the inner sphere: the far root); the clouds above are all ahead of it
-                float b = dot(rel, sunW);
-                float q = dot(rel, rel) - innerLightVolumeRadius * innerLightVolumeRadius;
-                float t = -b + sqrt(max(b * b - q, 0.0));
-                p = wp + sunW * t;
-            }
+            float3 rel = wp - _TrEve.yzw;
+            if (length(rel) >= innerLightVolumeRadius) return wp;
+            float b = dot(rel, dir);
+            float q = dot(rel, rel) - innerLightVolumeRadius * innerLightVolumeRadius;
+            return wp + dir * (-b + sqrt(max(b * b - q, 0.0)));
+        }
+
+        // the place of a point in EVE's light volume: uv on the paraboloid disc, h = the height in the cloud shell (0..1),
+        // cover = 0 where nothing is stored (below the horizontal plane of the origin of the volume)
+        void EveVolumeCoord(float3 p, out float2 uv, out float h, out float cover)
+        {
             float3 l = mul(worldToParaboloid, float4(p, 1.0)).xyz;
             if (_TrEveMap.x > 0.5) l.xy = l.yx;
             if (_TrEveMap.y > 0.5) l.x = -l.x;
             if (_TrEveMap.z > 0.5) l.y = -l.y;
             if (_TrEveMap.w > 0.5) l.z = -l.z;
             float3 d = normalize(l);
-            // low and far points sit near the rim of the disc - that is where the smoke and the ground are, so the rim is used; only below the horizontal
-            // plane of the origin is nothing stored (fade there)
-            float cover = saturate(d.z * 200.0);
+            // low and far points sit near the rim of the disc - that is where the smoke and the ground are, so the rim is used
+            cover = saturate(d.z * 200.0);
+            uv = d.xy / (1.0 + max(d.z, 0.0)) * 0.5 + 0.5;
+            h = saturate((length(p - _TrEve.yzw) - innerLightVolumeRadius) / (outerLightVolumeRadius - innerLightVolumeRadius));
+        }
+
+        // the share of the sun light that gets through EVE's clouds to the world point wp (1 = no cloud / outside the volume)
+        float EveCloudLight(float3 wp, float3 sunW)
+        {
+            if (_TrEve.x <= 0.0 || outerLightVolumeRadius <= innerLightVolumeRadius) return 1.0;
+            if (length(wp - _TrEve.yzw) > outerLightVolumeRadius) return 1.0;                   // above the clouds
+            float2 uv; float h, cover;
+            EveVolumeCoord(EveShellPoint(wp, sunW), uv, h, cover);
             if (cover <= 0.0) return 1.0;
-            float2 uv = d.xy / (1.0 + d.z) * 0.5 + 0.5;
-            float h = saturate((length(p - c) - innerLightVolumeRadius) / (outerLightVolumeRadius - innerLightVolumeRadius));
             float w = clamp(h * 0.5, lightVolumeZClamp.x, lightVolumeZClamp.y);
             float od = max(tex3Dlod(directLightVolume, float4(uv, w, 0.0)).r, 0.0);
             // the optical depth to the sun -> transmittance; 14 makes the core of a cumulus shadow (od ~0.15) let through ~1/8 of the sun
             float tr = exp(-od * 14.0 * _TrEve.x);
             return lerp(1.0, tr, cover);
+        }
+
+        // ======================================================================================================================================================
+        // THE TRAIL SHADOW MAP (cascades, our own design in the spirit of the shadow cascades of the KSA trail renderer): built by the pass "TrailShadowMap" (see below)
+        // every frame, read by the ground shadow, by anything the trail shades, and by the light march of the trail itself (the smoke far toward the sun).
+        // Three square cascades around the camera, orthographic along the sun (the texel is a column of air toward the sun). Overlapping capsules of one tube must not be
+        // ADDED (a tube is made of tens of overlapping capsules; the sum would be many times too dark), so the map holds, per texel and with MAX blending:
+        //   x = the strongest mean extinction (per metre) of any capsule that covers the texel,
+        //   y = zMax - the nearest entry,  z = the farthest exit   (depths along the sun, in metres from the camera, biased so they are positive)
+        // The smoke on that column is read as ONE SLAB of that extinction between entry and exit: the optical depth from a point to the sun is x * (exit - max(point, entry)).
+        // It is exact for one capsule, never negative, never rings, and degrades softly when several clouds stand on the same column.
+        // ======================================================================================================================================================
+        sampler2D _TrSm0, _TrSm1, _TrSm2;
+        float4 _TrSmC0, _TrSmC1, _TrSmC2;      // per cascade: x, y = the centre in the lateral plane (m, from the camera), z = half extent (m), w = texels per side
+        float4 _TrSmCam, _TrSmEx, _TrSmEy, _TrSmEz;       // the camera (world) and the basis of the shadow space (ez = toward the sun)
+        float _TrSmOn;                         // 1 = the maps were built this frame
+        float _TrSmFar;                        // how much of the smoke far toward the sun (from the maps) the light march of the trail feels
+        static const float kSmBias = 20000.0;  // depths are stored as metres + this (the map reaches 20 km each way from the camera)
+
+        float SmTexelTau(sampler2D tex, float res, float2 ij, float s)
+        {
+            ij = clamp(ij, 0.0, res - 1.0);
+            float4 v = tex2Dlod(tex, float4((ij + 0.5) / res, 0.0, 0.0));
+            if (v.x <= 0.0) return 0.0;
+            float lo = 2.0 * kSmBias - v.y;
+            return v.x * max(v.z - max(s, lo), 0.0);
+        }
+
+        float SmCascadeTau(sampler2D tex, float4 c, float2 xy, float s)
+        {
+            float res = c.w;
+            float2 t = (xy / (2.0 * c.z) + 0.5) * res - 0.5;
+            float2 i0 = floor(t);
+            float2 f = t - i0;
+            // the four texels are read one by one (a texel that holds no smoke has no depths to blend): the optical depth is what is interpolated
+            float a = SmTexelTau(tex, res, i0, s);
+            float b = SmTexelTau(tex, res, i0 + float2(1.0, 0.0), s);
+            float c2 = SmTexelTau(tex, res, i0 + float2(0.0, 1.0), s);
+            float d = SmTexelTau(tex, res, i0 + float2(1.0, 1.0), s);
+            return lerp(lerp(a, b, f.x), lerp(c2, d, f.x), f.y);
+        }
+
+        float SmEdge(float4 c, float2 xy)
+        {
+            float2 q = abs(xy) / (2.0 * c.z);
+            return 0.5 - max(q.x, q.y);
+        }
+
+        // the optical depth between the world point wp and the sun that the maps hold (0 = clear / no map)
+        float TrailMapTau(float3 wp)
+        {
+            if (_TrSmOn < 0.5) return 0.0;
+            float3 rel = wp - _TrSmCam.xyz;
+            float2 uv = float2(dot(rel, _TrSmEx.xyz), dot(rel, _TrSmEy.xyz));
+            float s = dot(rel, _TrSmEz.xyz) + kSmBias;
+            float remaining = 1.0, tau = 0.0;
+            // the finest cascade that holds the point; near its border it fades into the next one
+            float2 x0 = uv - _TrSmC0.xy;
+            float w0 = saturate((SmEdge(_TrSmC0, x0) - 0.03) / 0.07);
+            if (w0 > 0.0) { tau += w0 * SmCascadeTau(_TrSm0, _TrSmC0, x0, s); remaining -= w0; }
+            if (remaining > 0.001)
+            {
+                float2 x1 = uv - _TrSmC1.xy;
+                float w1 = saturate((SmEdge(_TrSmC1, x1) - 0.03) / 0.07) * remaining;
+                if (w1 > 0.0) { tau += w1 * SmCascadeTau(_TrSm1, _TrSmC1, x1, s); remaining -= w1; }
+            }
+            if (remaining > 0.001)
+            {
+                float2 x2 = uv - _TrSmC2.xy;
+                float w2 = saturate((SmEdge(_TrSmC2, x2) - 0.03) / 0.07) * remaining;
+                if (w2 > 0.0) tau += w2 * SmCascadeTau(_TrSm2, _TrSmC2, x2, s);
+            }
+            return tau;
         }
         ENDCG
 
@@ -95,6 +268,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _SmokeUpDir;
 
             StructuredBuffer<float4> _TrSeg;       // 4 per segment: (a.xyz, ra), (b.xyz, rb), (fadeA, fadeB, density, growth), (heatA, heatB, density multiplier at A, at B)
+            StructuredBuffer<float4> _TrMotion;  // two endpoint records per segment: old minus current position, old radius ratio
+            float _TrMotionEnabled;
             StructuredBuffer<float4> _TrChunk;     // bounding spheres of 8 segments
             StructuredBuffer<float4> _TrBlock;     // bounding spheres of 8 chunks
             int _TrSegCount, _TrChunkCount, _TrBlockCount;
@@ -106,14 +281,25 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _TrLook3;                       // x = inflation of the capsules (the bulges of the billows reach out of the capsule), y = amplitude of the billows, z = frequency of the billows relative to the erosion noise
             float4 _TrSunRaw;                      // the colour of the sun at the smoke, WITH its tint (the light that shines THROUGH the smoke keeps it: warm at a low sun)
             float4 _TrLook5;                       // x = gain of the light that shines through the thin parts of the smoke (silver lining), unclamped
-            float4 _TrAerial;                      // x = 1 / distance of the haze (1/m), y = strength
+            float4 _TrAerial;                      // inverse haze distance, strength, inverse scale height, body radius
             float4 _TrHaze;                        // rgb = colour of the haze (the sky at the horizon)
             float4 _TrFlame;                       // xyz = the engine (trail frame), w = range of its light (m)
             float4 _TrFlameCol;                    // rgb = colour * strength of the light of the engine
+            float4 _TrLamp[4];                     // the scene lamps of the flames (EngineLights): xyz = place (trail frame), w = range (m)
+            float4 _TrLampCol[4];                  // rgb = colour * intensity, zero = no lamp
             float4 _TrKsa;                         // x = 1: physical lighting (sun scattering + sky light, added, not a palette blend), y = sun brightness, z = sky brightness, w = dark edge
             float4 _TrGlowCol;                     // rgb = the colour * strength of the glow of the hot exhaust (the heat of the segments: next to the nozzle)
             float4 _TrLook6;                       // x = the inner fill: from this profile inward the smoke is solid, not eroded (0 = off)
             float4 _TrLook4;                       // x = how much of the extinction the light feels (the light goes deeper than the view ray)
+            float4 _TrQuality;                    // view budget, near/full sun samples, lighting reuse interval
+            float _TrLightReuseT;                  // the light of a sample may be reused only once the ray lets through less than this (above 1 = reuse always)
+            float4 _TrNoiseMip;                    // x = sharpening of the noise mip (0 = off: always the finest level), y = texels of the noise volume per side, z = the coarsest mip
+            float _TrLod;                          // level of detail of the march: 0 = off, 1 = the step grows and the detail drops with the distance from the camera
+            float _TrCostView;
+            float _TrLightRayCulling;
+            float _TrDepthSlices;
+            static uint gCandidateTests;
+            static uint gNoiseEvaluations;
             float _TrDebug;                        // 1 = no bounding tests (to tell a culling bug from a shape bug)
             float4 _TrTint;                        // rgb = colour of the smoke, a = unused
 
@@ -130,14 +316,24 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             }
 
             // the noise lookup: the coordinate is turned by an irrational rotation first, so the repetition of the tiled texture does not line up with the axis of the trail (no diagonal hatching)
-            float Nz1(float3 p)
+            // the mip of the noise for a sample that stands for a step of `foot` metres, when the noise repeats every 1 / scale metres: one repetition is _TrNoiseMip.y texels, so the
+            // footprint covers foot * scale * dim texels of the finest level (the level where the noise is as fine as the step can show; finer detail only aliases into sparkle).
+            // The same idea as the noise mip of the KSA trail renderer, written here for our own noise volumes.
+            float NoiseMip(float scale, float foot)
+            {
+                if (_TrNoiseMip.x <= 0.0) return 0.0;
+                return clamp(log2(max(foot * scale * _TrNoiseMip.y * _TrNoiseMip.x, 1e-4)), 0.0, _TrNoiseMip.z);
+            }
+
+            float Nz1(float3 p, float mip)
             {
                 float3 q = float3(0.80 * p.x + 0.36 * p.y + 0.48 * p.z, -0.48 * p.x + 0.86 * p.y + 0.17 * p.z, -0.36 * p.x - 0.36 * p.y + 0.86 * p.z);
                 // _TrLook5.w = 0: the old fbm (stringy: its contours read as terraces and wood grain); 1 = the inverted worley fbm (round, billowy lobes,
                 // like KSA's trail and cloud renderers); above 1 the excess is added to it (fuller lobes, less eroded)
-                if (_TrLook5.w <= 0.0) return tex3Dlod(_RaymarchedPlumeTrailsNoise, float4(q, 0.0)).r;
-                float w = tex3Dlod(_TrWorleyNoise, float4(q, 0.0)).r;
-                return lerp(tex3Dlod(_RaymarchedPlumeTrailsNoise, float4(q, 0.0)).r, w + max(_TrLook5.w - 1.0, 0.0), saturate(_TrLook5.w));
+                if (_TrLook5.w <= 0.0) return tex3Dlod(_RaymarchedPlumeTrailsNoise, float4(q, mip)).r;
+                float w = tex3Dlod(_TrWorleyNoise, float4(q, mip)).r;
+                if (_TrLook5.w >= 1.0) return w + (_TrLook5.w - 1.0);
+                return lerp(tex3Dlod(_RaymarchedPlumeTrailsNoise, float4(q, mip)).r, w + max(_TrLook5.w - 1.0, 0.0), saturate(_TrLook5.w));
             }
 
             float HG(float c, float g) { float g2 = g * g; return (1.0 - g2) / (4.0 * 3.14159265 * pow(max(1.0 + g2 - 2.0 * g * c, 1e-3), 1.5)); }
@@ -164,113 +360,246 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             static float3 gPrevDisp;
             static float gHeat;                    // the heat at the point (the hot exhaust next to the nozzle glows), set by Profile like gPrevDisp
 
-            float Profile(float3 p, uint2 blockMask, out float radius, out float dmul, out float gap)
+            bool LightRayTouchesBlock(float3 offset, float3 direction, float reach, float radiusSquared)
+            {
+                float along = clamp(-dot(offset, direction), 0.0, reach);
+                float3 nearest = offset + direction * along;
+                return dot(nearest, nearest) <= radiusSquared;
+            }
+
+            void LightBlocksInReach(float3 p, float3 sunDir, float sunReach, float3 skyDir, float skyReach,
+                out uint2 sunMask, out uint2 skyMask)
+            {
+                sunMask = uint2(0u, 0u);
+                skyMask = uint2(0u, 0u);
+                float reach = max(sunReach, skyReach);
+                if (reach <= 0.0) return;
+                uint2 candidates = TrailLightCandidates(p, reach, _TrBlockCount);
+                bool directional = _TrLightRayCulling > 0.5 && _TrDebug <= 1.5;
+                [loop] while (any(candidates != 0u))
+                {
+                    int b = PopBlock(candidates);
+                    float4 bound = _TrBlock[b];
+                    float3 offset = p - bound.xyz;
+                    float broadRadius = bound.w + reach;
+                    if (dot(offset, offset) > broadRadius * broadRadius) continue;
+                    // Pad the direction filter around grazing intersections.
+                    float radius = bound.w + max(0.02, bound.w * 0.0001);
+                    float r2 = radius * radius;
+                    if (sunReach > 0.0 && (!directional || LightRayTouchesBlock(offset, sunDir, sunReach, r2)))
+                        AddTrailBlock(sunMask, b);
+                    if (skyReach > 0.0 && (!directional || LightRayTouchesBlock(offset, skyDir, skyReach, r2)))
+                        AddTrailBlock(skyMask, b);
+                }
+            }
+
+            // Polynomial smooth union rounds the seam where neighbouring trails meet.
+            float MergeProfile(float a, float b)
+            {
+                float h = saturate(1.0 - abs(a - b) / 0.08);
+                return max(a, b) + 0.02 * h * h;
+            }
+
+            // Minimize distance-to-axis divided by the local radius. Projection onto
+            // the bare axis misses smoke from the wide end of a tapered segment.
+            float TaperProfileParam(float3 pa, float3 ab, float l2, float ra, float rb)
+            {
+                float along = dot(pa, ab);
+                if (abs(rb - ra) < 1e-5) return saturate(along / max(l2, 1e-6));
+
+                float fromA = dot(pa, pa);
+                float dr = rb - ra;
+                float denom = ra * l2 + dr * along;
+                if (denom > 0.0) return saturate((ra * along + dr * fromA) / denom);
+
+                float3 toB = pa - ab;
+                return dot(toB, toB) * ra * ra < fromA * rb * rb ? 1.0 : 0.0;
+            }
+
+            float Profile(float3 p, uint2 blockMask, bool viewRay, float axisMotionWeight, out float radius, out float dmul, out float gap, out float samplingRadius)
             {
                 float prof = 0.0, sumW = 0.0, sumWr = 0.0, sumP = 0.0;
                 float3 sumWd = float3(0.0, 0.0, 0.0);
                 gPrevDisp = float3(0.0, 0.0, 0.0);
                 gHeat = 0.0;
                 float sumWh = 0.0;
-                gap = 1e9;
+                gap = 1e9; radius = 0.0;
+                float closestSurface = 1e9;
+                samplingRadius = 0.0;
                 if (_TrDebug > 1.5)
                 {
                     for (int s2 = 0; s2 < _TrSegCount; s2++)
                     {
                         float4 A = _TrSeg[s2 * 4], B = _TrSeg[s2 * 4 + 1], M = _TrSeg[s2 * 4 + 2];
+                        if (max(M.x, M.y) <= 0.0) continue;
                         float3 ab = B.xyz - A.xyz; float l2 = dot(ab, ab); float3 pa = p - A.xyz;
-                        float h = l2 > 1e-6 ? saturate(dot(pa, ab) / l2) : 0.0; float3 q = pa - ab * h;
+                        float h = l2 > 1e-6 ? saturate(dot(pa, ab) / l2) : (B.w > A.w ? 1.0 : 0.0); float3 q = pa - ab * h;
                         float r = lerp(A.w, B.w, h) * _TrLook3.x; float d2 = dot(q, q);
                         if (d2 >= r * r) continue;
                         float pr = (1.0 - sqrt(d2) / r) * lerp(M.x, M.y, h);
-                        float w = pr * M.z * _TrLook.x / r;
-                        prof = max(prof, pr); sumP += pr; sumW += w; sumWr += w * r;
+                        float weight = pr;
+                        float w = weight * M.z * _TrLook.x / r;
+                        prof = MergeProfile(prof, pr);
+                        sumP += weight; sumW += w; sumWr += w * r;
                     }
-                    radius = sumW > 0.0 ? sumWr / sumW : 0.0; dmul = sumP > 0.0 ? sumW / sumP : 0.0;
+                    radius = sumW > 0.0 ? sumWr / sumW : radius; dmul = sumP > 0.0 ? sumW / sumP : 0.0;
                     return prof;
                 }
-                for (int b = 0; b < _TrBlockCount; b++)
+                while (any(blockMask != 0u))
                 {
-                    uint bit = b < 32 ? (blockMask.x >> b) & 1u : (blockMask.y >> (b - 32)) & 1u;
-                    if (bit == 0u) continue;
+                    int b = PopBlock(blockMask);
                     float4 bs = _TrBlock[b];
                     float3 bd = p - bs.xyz;
-                    if (dot(bd, bd) > bs.w * bs.w) { gap = min(gap, sqrt(dot(bd, bd)) - bs.w); continue; }
+                    if (dot(bd, bd) > bs.w * bs.w) { if (viewRay) gap = min(gap, sqrt(dot(bd, bd)) - bs.w); continue; }
                     for (int c = b * 8; c < b * 8 + 8 && c < _TrChunkCount; c++)
                     {
                         float4 cs = _TrChunk[c];
                         float3 cd = p - cs.xyz;
-                        if (dot(cd, cd) > cs.w * cs.w) { gap = min(gap, sqrt(dot(cd, cd)) - cs.w); continue; }
+                        if (dot(cd, cd) > cs.w * cs.w) { if (viewRay) gap = min(gap, sqrt(dot(cd, cd)) - cs.w); continue; }
                         for (int s = c * 8; s < c * 8 + 8 && s < _TrSegCount; s++)
                         {
+                            if (_TrCostView > 0.5) gCandidateTests++;
                             float4 A = _TrSeg[s * 4], B = _TrSeg[s * 4 + 1], M = _TrSeg[s * 4 + 2];
+                            if (max(M.x, M.y) <= 0.0) continue;
                             float3 ab = B.xyz - A.xyz;
                             float l2 = dot(ab, ab);
                             float3 pa = p - A.xyz;
-                            float h = l2 > 1e-6 ? saturate(dot(pa, ab) / l2) : 0.0;
+                            float h = l2 > 1e-6 ? saturate(dot(pa, ab) / l2) : (B.w > A.w ? 1.0 : 0.0);
                             float3 q = pa - ab * h;
                             float r = lerp(A.w, B.w, h) * _TrLook3.x;
                             float d2 = dot(q, q);
-                            if (d2 >= r * r) { gap = min(gap, sqrt(d2) - r); continue; }
-                            float nd = sqrt(d2) / r;
-                            gap = 0.0;          // inside a capsule: never an empty-space jump from here (its own surface is not in the gap)
+                            float axisDistance = viewRay ? sqrt(d2) : 0.0;
+                            if (viewRay)
+                            {
+                                float surface = abs(axisDistance - r);
+                                if (surface < closestSurface)
+                                {
+                                    closestSurface = surface;
+                                    samplingRadius = r;
+                                }
+                            }
+                            if (d2 >= r * r)
+                            {
+                                bool mature = max(A.w, B.w) > 8.0;
+                                if (!viewRay && mature) continue;
+                                float taperH = TaperProfileParam(pa, ab, l2, A.w, B.w);
+                                float3 taperQ = pa - ab * taperH;
+                                float taperR = lerp(A.w, B.w, taperH) * _TrLook3.x;
+                                float taperD2 = dot(taperQ, taperQ);
+                                if (taperD2 >= taperR * taperR || mature)
+                                {
+                                    if (viewRay)
+                                    {
+                                        // Only the view ray consumes an empty-space distance.
+                                        float clearance = max(0.0, sqrt(taperD2) / taperR - 1.0);
+                                        gap = min(gap, clearance * min(A.w, B.w) * _TrLook3.x);
+                                        radius = max(radius, r);
+                                    }
+                                    continue;
+                                }
+                                h = taperH;
+                                q = taperQ;
+                                r = taperR;
+                                d2 = taperD2;
+                                if (viewRay)
+                                {
+                                    axisDistance = sqrt(d2);
+                                    float surface = abs(axisDistance - r);
+                                    if (surface < closestSurface) { closestSurface = surface; samplingRadius = r; }
+                                }
+                            }
+                            float nd = (viewRay ? axisDistance : sqrt(d2)) / r;
+                            if (viewRay) gap = 0.0;
                             float fade = lerp(M.x, M.y, h);
                             float pr = (1.0 - nd) * fade;
                             if (pr <= 0.0) continue;
                             float4 H = _TrSeg[s * 4 + 3];
-                            float w = pr * M.z * lerp(H.z, H.w, h) * _TrLook.x / r;      // the density of this capsule: constant column of smoke / radius
-                            prof = max(prof, pr);
-                            sumP += pr; sumW += w; sumWr += w * r;
-                            sumWd += w * q * (M.w - 1.0);
-                            sumWh += w * lerp(H.x, H.y, h);
+                            float weight = pr;
+                            float w = weight * M.z * lerp(H.z, H.w, h) * _TrLook.x / r;      // the density of this capsule: constant column of smoke / radius
+                            prof = MergeProfile(prof, pr);
+                            sumP += weight; sumW += w; sumWr += w * r;
+                            [branch] if (axisMotionWeight >= 0.0)
+                            {
+                                float4 ma = _TrMotion[s * 2], mb = _TrMotion[s * 2 + 1];
+                                float radiusRatio = lerp(A.w * ma.w, B.w * mb.w, h) / max(lerp(A.w, B.w, h), 0.01);
+                                float3 axisShift = lerp(ma.xyz, mb.xyz, h) * axisMotionWeight;
+                                sumWd += w * (axisShift + q * (radiusRatio - 1.0));
+                            }
+                            if (viewRay) sumWh += w * lerp(H.x, H.y, h);
                         }
                     }
                 }
-                radius = sumW > 0.0 ? sumWr / sumW : 0.0;
-                if (sumW > 0.0) { gPrevDisp = sumWd / sumW; gHeat = sumWh / sumW; }
+                radius = sumW > 0.0 ? sumWr / sumW : radius;
+                if (viewRay && sumW > 0.0) { gPrevDisp = sumWd / sumW; gHeat = sumWh / sumW; }
                 dmul = sumP > 0.0 ? sumW / sumP : 0.0;
                 return prof;
             }
 
+            // THE DITHERED STEP. The samples of a ray stand on an even ladder, shifted by k (0..1, different per pixel and frame) of the CURRENT step. When the step
+            // changes, the old shift is taken back and the new one put on, so the samples stay spread over the whole step however it changes: neighbouring rays never
+            // line up in layers. step = the plain step to the next sample, carried = the step whose shift the ray holds now (0 = none: the start, or just after a jump).
+            // Tools/test_ray_dither.py reads the expression below and checks it.
+            float DitheredAdvance(float step, float k, inout float carried)
+            {
+                float advance = max(step * (1.0 + k) - carried * k, 0.25 * step);
+                carried = step;
+                return advance;
+            }
+
             // the noise, its scale tied to the radius and blended over two octaves (no popping when the plume grows)
-            float ErodeNoise(float3 p, float radius, bool lite)
+            float ErodeNoise(float3 p, float radius, bool lite, float foot)
             {
                 float f = _TrLook.w * 80.0 / max(radius, 0.2);                 // frequency in 1 / m
                 float lg = log2(f);
                 float lo = exp2(floor(lg));
                 float bl = frac(lg);
-                float n = lerp(Nz1(p * lo), Nz1(p * lo * 2.0), bl);
+                float n = lerp(Nz1(p * lo, NoiseMip(lo, foot)), Nz1(p * lo * 2.0, NoiseMip(lo * 2.0, foot)), bl);
                 if (lite) return n;                                         // the light march does not need the fine detail: half the texture fetches
-                float nd = lerp(Nz1(p * lo * 4.7 + 3.1), Nz1(p * lo * 9.4 + 3.1), bl);       // a finer detail, weaker
+                float nd = lerp(Nz1(p * lo * 4.7 + 3.1, NoiseMip(lo * 4.7, foot)), Nz1(p * lo * 9.4 + 3.1, NoiseMip(lo * 9.4, foot)), bl);       // a finer detail, weaker
                 return lerp(n, nd, 0.05);          // the fine detail is almost off: it is what made the surface look like sandpaper
             }
 
-            float Density(float3 p, uint2 blockMask, out float prof, out float radius, out float noiseProf, out float gap, bool lite)
+            float Density(float3 p, uint2 blockMask, out float prof, out float radius, out float noiseProf, out float gap, out float samplingRadius, bool lite, bool viewRay, float axisMotionWeight, float foot)
             {
                 float dmul;
-                prof = Profile(p, blockMask, radius, dmul, gap);
+                prof = Profile(p, blockMask, viewRay, axisMotionWeight, radius, dmul, gap, samplingRadius);
                 noiseProf = 0.0;
                 if (prof <= 0.0) return 0.0;
-                float n = ErodeNoise(p, radius, lite);
+                if (_TrCostView > 0.5) gNoiseEvaluations++;
+                float n = ErodeNoise(p, radius, lite, foot);
                 // the billows: a slow noise moves the edge of the shape by a good part of the radius (big lobes, not only fine grain)
                 float fb = _TrLook.w * 80.0 / max(radius, 0.2) * _TrLook3.z;
                 float lgb = log2(fb); float lob = exp2(floor(lgb));
-                float bn = lerp(Nz1(p * lob + 7.7), Nz1(p * lob * 2.0 + 7.7), frac(lgb));
+                float bn = 0.5;
+                [branch] if (_TrLook3.y > 0.0)
+                    bn = lerp(Nz1(p * lob + 7.7, NoiseMip(lob, foot)), Nz1(p * lob * 2.0 + 7.7, NoiseMip(lob * 2.0, foot)), frac(lgb));
 // the cauliflower: a second, smaller scale of lobes on top of the big ones, stronger toward the rim (the core stays solid)
-                float bn2 = lite ? 0.5 : lerp(Nz1(p * lob * 3.1 + 13.3), Nz1(p * lob * 6.2 + 13.3), frac(lgb));
+                float bn2 = 0.5;
+                [branch] if (!lite && _TrLook5.y > 0.0)
+                    bn2 = lerp(Nz1(p * lob * 3.1 + 13.3, NoiseMip(lob * 3.1, foot)), Nz1(p * lob * 6.2 + 13.3, NoiseMip(lob * 6.2, foot)), frac(lgb));
                 // young, thin smoke is a smooth column: the lobes grow with the radius (otherwise a thread of radius 5 m is a string of beads)
-                float young = saturate(radius * 0.06);
+                float young = smoothstep(0.0, 18.0, radius);
                 float shape = saturate(prof + (bn - 0.5) * _TrLook3.y * young + (bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof) - 0.06);
                 // the erosion is weaker on a thin young jet (a few metres): the noise is tied to the radius, so a full erosion there broke it into beads
-                float ero = _TrLook.y * lerp(0.3, 1.0, saturate(radius * 0.125));
+                // Keep the existing edge erosion, but leave more continuous fog in
+                // the core. Otherwise the widening smoke exposes the full noise contrast.
+                float interior = smoothstep(0.20, 0.80, prof);
+                float ero = _TrLook.y * lerp(0.3, 1.0, smoothstep(0.0, 11.0, radius));
+                bool softLaw = _TrLook6.w > 0.5;          // the soft density law of build 12 (off = the classic one: the density control is the extinction, a firm edge)
+                if (softLaw) ero *= lerp(1.0, 0.48, interior);
                 float hd = n * ero + (1.0 - ero);
                 float eroded = hd - (1.0 - shape);
                 noiseProf = eroded;
                 float profIn = prof;
+                if (softLaw) eroded = max(eroded, smoothstep(0.35, 0.8, profIn) * (1.0 - young));
                 prof = shape;
                 // the LIGHT feels a softer edge than the eye: with a sharp edge the self-shadow turns binary (full light / full shadow with a crisp border) and the
                 // sunlit lobes read as flat plates torn like paper, most of all looking toward the sun; a soft edge for the light march gives a penumbra
                 float sharpEff = (lite && _TrLook6.z > 0.0) ? min(_TrLook.z, _TrLook6.z) : _TrLook.z;
-                float core = saturate(eroded / max(1.0 - sharpEff, 0.02)) * dmul;
+                // A gradual density ramp lets sight rays cross the wispy edge before
+                // they reach the body of the smoke. High sharpness still keeps detail.
+                float feather = lerp(0.98, 0.60, saturate(sharpEff));
+                float core = (softLaw ? smoothstep(0.0, feather, eroded) : saturate(eroded / max(1.0 - sharpEff, 0.02))) * dmul;
                 // THE INNER FILL: the noise shapes the surface, not the inside. Eroded deep inside, the thin smoke showed the contours of the noise through
                 // itself (plates and terraces); from the fill profile inward it fades to a solid core
                 if (_TrLook6.x > 0.0) core = max(core, smoothstep(_TrLook6.x, min(_TrLook6.x + 0.3, 1.0), profIn + (n - 0.5) * _TrLook6.y) * dmul);      // its edge is moved by the noise too: a smooth fill edge showed as a straight band where the lobes were eroded
@@ -278,9 +607,28 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // the light goes through. Only where the shape is near its edge; the core stays solid.
                 if (lite || _TrLook5.z <= 0.0) return core;                  // no powder: no fetches for it
                 float fr = smoothstep(-0.22, 0.02, shape) * (1.0 - smoothstep(0.02, 0.25, shape));
-                float fine = lerp(Nz1(p * lob * 14.0 + 5.1), Nz1(p * lob * 28.0 + 5.1), frac(lgb));       // blended between the two octaves like the others: no seams where the octave changes
+                float fine = lerp(Nz1(p * lob * 14.0 + 5.1, NoiseMip(lob * 14.0, foot)), Nz1(p * lob * 28.0 + 5.1, NoiseMip(lob * 28.0, foot)), frac(lgb));       // blended between the two octaves like the others: no seams where the octave changes
                 float powder = fr * smoothstep(0.0, 0.25, profIn) * pow(saturate(fine * 1.3 - 0.25), 2.2) * _TrLook5.z * dmul * 0.35;
                 return max(core, powder);
+            }
+
+            float AerialDensity(float3 fromCenter)
+            {
+                float height = max(0.0, length(fromCenter) - _TrAerial.w);
+                return exp(-height * _TrAerial.z);
+            }
+
+            float3 ApplyTrailAerial(float3 radiance, float opacity, float3 eye, float3 ray, float distance)
+            {
+                float3 fromCenter = eye - _TrEve.yzw;
+                float3 path = ray * distance;
+                // Approximate the air column between the eye and density-weighted
+                // smoke position. Horizon haze thins naturally as the camera climbs.
+                float meanDensity = (AerialDensity(fromCenter) +
+                    4.0 * AerialDensity(fromCenter + 0.5 * path) + AerialDensity(fromCenter + path)) / 6.0;
+                float opticalDepth = max(0.0, _TrAerial.y) * _TrAerial.x * distance * meanDensity;
+                float airTransmission = exp(-opticalDepth);
+                return radiance * airTransmission + _TrHaze.rgb * opacity * (1.0 - airTransmission);
             }
 
             struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };
@@ -288,6 +636,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             FragOut frag (v2f i)
             {
                 FragOut fo; fo.aux = float4(0.0, 0.0, 0.0, 0.0);
+                gCandidateTests = 0u;
+                gNoiseEvaluations = 0u;
                 float3 Ow = _WorldSpaceCameraPos;
                 float3 wpj = i.wpos + ddx(i.wpos) * _PlumeJitter.x + ddy(i.wpos) * _PlumeJitter.y;
                 float3 Dw = normalize(wpj - Ow);
@@ -296,33 +646,63 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float3 d = mul(R, Dw);
                 float3 sunL = normalize(mul(R, dot(_SmokeSunDir.xyz, _SmokeSunDir.xyz) > 0.0001 ? normalize(_SmokeSunDir.xyz) : normalize(float3(0.3, 0.8, 0.4))));
                 float3 upL = normalize(mul(R, _SmokeUpDir.xyz));
+                float3 sunWorld = dot(_SmokeSunDir.xyz, _SmokeSunDir.xyz) > 0.0001 ? normalize(_SmokeSunDir.xyz) : normalize(float3(0.3, 0.8, 0.4));
 
                 float2 suv = i.scr.xy / i.scr.w;
+                // Match the depth sample to the subpixel displacement of the smoke ray.
+                suv += ddx(suv) * _PlumeJitter.x + ddy(suv) * _PlumeJitter.y;
                 float raw0 = SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, suv);
                 float eye = LinearEyeDepth(raw0);
                 float3 camFwd = -UNITY_MATRIX_V[2].xyz;
                 float tScene = raw0 > 0.00001 ? eye / max(dot(Dw, camFwd), 1e-4) : 1e9;
 
-                // which blocks does the ray touch, and over what interval
-                uint2 mask = uint2(0, 0);
-                float tmin = 1e9, tmax = 0.0;
-                for (int b = 0; b < _TrBlockCount; b++)
+                // Keep exact block intersections and use their span to lay out
+                // narrower depth slices near the eye. The chunks refine each list.
+                uint2 rayCandidates = TrailRayCandidates(o, d, tScene, _TrBlockCount);
+                uint2 rayBlocks = uint2(0u, 0u);
+                float blockMin = tScene, blockMax = 0.0;
+                while (any(rayCandidates != 0u))
                 {
-                    float t0, t1;
-                    if (RaySphere(o, d, _TrBlock[b], t0, t1))
+                    int b = PopBlock(rayCandidates);
+                    float entry, exit;
+                    if (!RaySphere(o, d, _TrBlock[b], entry, exit) || entry >= tScene) continue;
+                    AddTrailBlock(rayBlocks, b);
+                    blockMin = min(blockMin, max(entry, 0.0));
+                    blockMax = max(blockMax, min(exit, tScene));
+                }
+
+                float span = blockMax - blockMin;
+                bool sliced = _TrDepthSlices > 0.5 && _TrDebug < 1.5 && span >= 256.0 &&
+                    countbits(rayBlocks.x) + countbits(rayBlocks.y) >= 4u;
+                float4 sliceEnds = blockMin + span * float4(0.125, 0.375, 0.625, 1.0);
+                float4 sliceStarts = float4(blockMin, sliceEnds.xyz);
+                uint4 sliceLow = uint4(0u, 0u, 0u, 0u);
+                uint4 sliceHigh = uint4(0u, 0u, 0u, 0u);
+                uint2 mask = uint2(0u, 0u);
+                float tmin = tScene, tmax = 0.0;
+                [loop] while (any(rayBlocks != 0u))
+                {
+                    int b = PopBlock(rayBlocks);
+                    for (int c = b * 8; c < min(b * 8 + 8, _TrChunkCount); c++)
                     {
-                        if (b < 32) mask.x |= (1u << b); else mask.y |= (1u << (b - 32));
-                        tmin = min(tmin, max(t0, 0.0)); tmax = max(tmax, t1);
+                        float t0, t1;
+                        if (!RaySphere(o, d, _TrChunk[c], t0, t1) || t0 >= tScene) continue;
+                        AddTrailBlock(mask, b);
+                        tmin = min(tmin, max(t0, 0.0));
+                        tmax = max(tmax, t1);
+                        if (sliced)
+                        {
+                            // Include grazing and shared slice edges in both masks.
+                            uint4 intersects = uint4(t0 - 0.05 <= sliceEnds) & uint4(t1 + 0.05 >= sliceStarts);
+                            uint bit = 1u << (b & 31);
+                            if (b < 32) sliceLow |= intersects * bit;
+                            else sliceHigh |= intersects * bit;
+                        }
                     }
                 }
                 tmax = min(tmax, tScene);
                 if (tmax <= tmin) discard;
-                // The mask above holds the blocks the VIEW ray touches. The light rays (toward the sun, toward the sky) from a point on it leave through other blocks: with
-                // the view mask they saw nothing there, the smoke of the neighbouring blocks cast no shadow, and the lighting changed at the surface of a block's sphere - flat
-                // lit plates with torn, arc-shaped borders that depended on the camera angle. The light rays are tested against ALL blocks (a cheap sphere test each).
-                uint2 lightMask = uint2(_TrBlockCount >= 32 ? 0xFFFFFFFFu : ((1u << _TrBlockCount) - 1u),
-                                        _TrBlockCount > 32 ? (_TrBlockCount >= 64 ? 0xFFFFFFFFu : ((1u << (_TrBlockCount - 32)) - 1u)) : 0u);
-
+                sliced = sliced && (any(sliceLow != mask.x) || any(sliceHigh != mask.y));
                 float cosS = dot(d, sunL);
                 float directPh = 0.2 * HG(cosS, 0.8);
                 float indirectPh = 2.5 * HG(cosS, 0.2) + 0.7 * HG(cosS, -0.4);
@@ -338,51 +718,127 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // faster than white noise would (a hash of the pixel looks like sandpaper)
                 float ign = frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715))));
                 float ditherK = frac(ign + 0.61803398875 * _PlumeJitter.z + 0.7548776662 * _PlumeJitter.w);
-                float tt = tmin + ds * ditherK;
+                // The first sample stays at the start of the ray (a two metre dither here jumped past a newborn sub-metre root); the steps after it are dithered.
+                float tt = tmin + 0.05 * ditherK;
                 float lightJit = frac(ign * 1.7 + 0.3247179572 * _PlumeJitter.z);
 
+                int maxSteps = clamp((int)_TrQuality.x, 96, 750);
                 int iters = 0, denseN = 0;
+                float carried = 0.0;                    // see DitheredAdvance
+                int slice = 0;
+                float sliceEnd = sliced ? min(sliceEnds.x, tmax) : tmax;
+                uint2 sampleMask = sliced ? uint2(sliceLow.x, sliceHigh.x) : mask;
                 [loop]
-                for (int k = 0; k < 500; k++)
+                for (int k = 0; k < maxSteps; k++)
                 {
                     if (tt >= tmax || T < 0.02) break;
+                    [branch] if (sliced && (tt >= sliceEnd || !any(sampleMask != 0u)))
+                    {
+                        [loop] while (slice < 3 && (tt >= sliceEnd || !any(sampleMask != 0u)))
+                        {
+                            if (!any(sampleMask != 0u) && tt < sliceEnd)
+                            {
+                                tt = sliceEnd;
+                                litTick = 0;
+                                carried = 0.0;
+                            }
+                            slice++;
+                            sliceEnd = slice < 3 ? min(sliceEnds[slice], tmax) : tmax;
+                            sampleMask = uint2(sliceLow[slice], sliceHigh[slice]);
+                        }
+                        if (tt >= tmax || !any(sampleMask != 0u)) break;
+                    }
                     iters++;
                     float3 p = o + d * tt;
-                    float prof, rad, nprof, gap;
-                    float den = Density(p, mask, prof, rad, nprof, gap, false);
+                    float prof, rad, nprof, gap, samplingRadius;
+                    float lodF = 1.0 + _TrLod * 3.0 * saturate((tt - 1500.0) / 6000.0);      // far from the camera: the light is refreshed less often, no fine detail
+                    // Light rays do not contribute motion. On the primary ray, damp
+                    // axial translation close to the eye while retaining radial motion.
+                    float axisMotionWeight = _TrMotionEnabled > 0.5 ? smoothstep(0.0, 18.0, tt) : -1.0;
+                    float den = Density(p, sampleMask, prof, rad, nprof, gap, samplingRadius,
+                        _TrLod > 0.0 && tt > 6000.0 / _TrLod, true, axisMotionWeight, max(ds, 0.1));
                     float3 pdisp = gPrevDisp;
                     float heat = gHeat;
+                    // the step: 0.075 of the radius here + 0.002 of the distance (the longer the further, like the trail renderer of KSA), longer by up to 2x while the ray is
+                    // nearly opaque (what lies behind barely shows); the level of detail slider raises the distance share
+                    float stepDistanceScale = 0.002 * (1.0 + _TrLod);
+                    float lowT = min(1.0 / max(T, 1.0 / 255.0), 2.0);
+                    float stepRadius = samplingRadius > 0.0 ? min(rad, samplingRadius) : rad;
                     if (prof <= 0.0)
                     {
                         // empty: the step is the distance to the nearest bound (the sphere or the capsule): never over a piece of smoke.
                         // In the eroded shell of a capsule the shape is 0 but the point is INSIDE the capsule (gap 0): a normal step there - the jump by the distance
                         // to the other bounds went straight through the smoke (cuts and holes at every joint of the capsules)
-                        // (inside a capsule: never shorter than what still reaches the end of the ray with the steps left - see below)
-                        ds = gap > 0.0 ? clamp(gap * 0.85, 0.4, 400.0) : max(clamp(0.09 * rad + tt * 0.0015, 0.25, 60.0), min((tmax - tt) / float(500 - k), 25.0));
-                        tt += ds;
+                        // outside every capsule: jump to the nearest bound, but never less than the normal step of this place (a skim along many bounds crept on in steps of centimetres)
+                        float normalStep = clamp((0.075 * stepRadius + tt * stepDistanceScale) * lowT, 0.1, 80.0);
+                        bool jump = gap * 0.85 > normalStep;
+                        ds = jump ? min(gap * 0.85, 400.0) : normalStep;
+                        // Skimming along many bounds must not eat the whole budget (it used to: holes), so a short step is lengthened toward what the steps left can cover - but
+                        // never a jump (it ends just before the smoke) and never past a third of the radius here: how far the ray goes on says nothing about how thin the smoke is
+                        if (!jump) ds = max(ds, min((tmax - tt) / float(max(maxSteps - k, 1)), max(stepRadius * 0.35, 1.0)));
+                        litTick = 0;                           // no gas here: the light of the last sample belongs to another piece of smoke
+                        if (jump)
+                        {
+                            // A jump is not dithered (nothing is integrated over it), the dither starts again where it lands. Only a jump stops at the end of the depth slice:
+                            // the distance to the nearest bound knows nothing of the blocks of the next one
+                            carried = 0.0;
+                            tt = sliced ? min(tt + ds, sliceEnd) : tt + ds;
+                        }
+                        else tt += DitheredAdvance(ds, ditherK, carried);
                         continue;
                     }
-                    // the step follows the radius, but never shorter than what still reaches the end of the ray with the steps left: a ray along the axis of the
-                    // trail (camera above the rocket, looking down) went through the thin jet at the nozzle in steps of a fraction of a metre and ran out of
-                    // steps there - the rest of the column was missing until the camera moved a little
-                    ds = max(clamp(0.09 * rad + tt * 0.0015, 0.25, 60.0), min((tmax - tt) / float(500 - k), 25.0));
+                    // Sample thin roots by their local radius. A global remaining-distance
+                    // minimum skipped them and produced camera-dependent separated blobs.
+                    ds = max(clamp((0.075 * stepRadius + tt * stepDistanceScale) * lowT, 0.1, 80.0), min((tmax - tt) / float(max(maxSteps - k, 1)), stepRadius * 0.35));
+                    // This sample stands for the stretch to the next one. NOT cut at the end of the depth slice (the next sample takes the list of its own slice): cut there, the
+                    // samples of neighbouring rays met at one depth. The last stretch ends where the ray ends (the scene behind the smoke)
+                    float advance = DitheredAdvance(ds, ditherK, carried);
+                    float stretch = min(advance, tmax - tt);
                     if (den > 0.0005)
                     {
                         denseN++;
-                        // The light changes slowly along the ray (a sample is a few metres, the light march is tens of metres long): it is computed on every SECOND dense sample
-                        // and reused for the next - half the cost of the most expensive part, no visible difference (the dither moves between frames anyway)
-                        [branch] if ((litTick++ & 1) == 0)
+                        // While the ray is still see-through every sample gets a light of its own: in firm smoke two or three samples make the whole pixel, and a light carried from
+                        // one to the next showed as flat plates. Once little of the ray is left it is computed only every 2nd (4th) sample: what lies behind barely shows
+                        int lightInterval = max((int)_TrQuality.w, 1);
+                        if (lodF > 2.5) lightInterval = max(lightInterval, 4);
+                        bool freshLight = litTick == 0 || T > _TrLightReuseT || (litTick % lightInterval) == 0;
+                        litTick++;
+                        [branch] if (freshLight)
                         {
                         // toward the sun: a few samples over the length of the local radius
                         float dl = 0.0;
                         float Ls = max(rad * _TrLook4.z, 2.0);
-                        for (int j = 0; j < 4; j++)
+                        bool sampleSky = _TrKsa.x < 0.5 && _TrLook4.w > 0.0;
+                        // Keep the sun march for the light-depth debug view at night.
+                        bool sampleSun = day > 0.0 || _TrDebug > 3.5;
+                        uint2 sunMask, skyMask;
+                        LightBlocksInReach(p, sunL, sampleSun ? Ls : 0.0,
+                            upL, sampleSky ? Ls * 0.4 : 0.0, sunMask, skyMask);
+                        int sunSamples = clamp((int)(tt < 250.0 ? _TrQuality.y : _TrQuality.z), 1, 6);
+                        // a ray that is nearly opaque needs less of the light (its sample shows little): fewer steps, never under two
+                        sunSamples = min(sunSamples, max(2, (int)ceil(float(sunSamples) * T * (2.0 - T))));
+                        [branch] if (sampleSun && (any(sunMask != 0u) || _TrDebug > 1.5))
                         {
-                            float tj = Ls * (j + lightJit) / 4.0;      // stratified with a FULL jitter: with a fixed position the 4 samples quantized the self-shadow of the sharp-edged lobes into flat plates
-                            float pr2, r2, np2, g2;
-                            dl += Density(p + sunL * tj, lightMask, pr2, r2, np2, g2, true) * (Ls / 4.0);
+                            // THE STEPS OF THE LIGHT RAY (the way the trail renderer of KSA lays them): the boundaries sit at the length times the square of the step share, so the
+                            // steps are short next to the sample, where most of the self-shadow is, and grow toward the sun. Each sample stands for its whole step and reads the noise at the
+                            // mip of that step. The stretch from the view sample to the first one is the trapezoid from the density of the view sample, which is already known.
+                            float stepUnit = Ls / float(sunSamples * sunSamples);
+                            float firstDist = stepUnit * lightJit;
+                            dl = 0.5 * firstDist * den;
+                            for (int j = 0; j < sunSamples; j++)
+                            {
+                                float stepW = stepUnit * float(2 * j + 1);
+                                float tj = stepUnit * float(j * j) + stepW * lightJit;
+                                float sampleWeight = j == 0 ? stepW - 0.5 * firstDist : stepW;
+                                float pr2, r2, np2, g2, sampleRadius;
+                                dl += sampleWeight * Density(p + sunL * tj, sunMask, pr2, r2, np2, g2, sampleRadius, true, false, -1.0, stepW);
+                            }
+                            lightJit = frac(lightJit + 0.61803398875);      // the next dithered offset (every light march gets its own)
                         }
-                        float dlRaw = dl;
+                        // THE SMOKE FARTHER TOWARD THE SUN than this march reaches (the rest of the trail, another vessel's trail): from the shadow maps, read from the end of the march on
+                        // so the stretch the march has just covered is not counted twice
+                        [branch] if (sampleSun && _TrSmOn > 0.5 && _TrSmFar > 0.0)
+                            dl += _TrSmFar * TrailMapTau(mul(p, R) + _TrAnchorW.xyz + sunWorld * Ls);
                         dl *= _TrLook4.x;      // the light is scattered forward and around: it goes much deeper than the extinction of the view ray says
                         float edge = lerp(_TrLook2.z, 1.0, saturate(prof));              // the dark edge: the rim gets little of the multiple scattering
                         // how much of the sun gets here: the direct beam (beer) and the multiple scattering (softer, goes deeper), the rim gets little of the latter (the dark edge);
@@ -396,11 +852,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         // the same smoke, so the two read as one; the floor of the light is the ambient setting, the inside of the smoke gets less of it
                         // the sky light is blocked by the smoke ABOVE: undersides and valleys are darker, tops are bright (shading that does not need the sun at the side)
                         float dlu = 0.0;
+                        // Physical lighting uses sky ambient directly: this occlusion is only consumed by the palette path.
+                        [branch] if (sampleSky && (any(skyMask != 0u) || _TrDebug > 1.5))
                         for (int ju = 0; ju < 2; ju++)
                         {
                             float tu = Ls * 0.4 * (ju + 0.5) / 2.0;
-                            float pu, ru, nu, gu;
-                            dlu += Density(p + upL * tu, lightMask, pu, ru, nu, gu, true) * (Ls * 0.4 / 2.0);
+                            float pu, ru, nu, gu, sampleRadius;
+                            dlu += Density(p + upL * tu, skyMask, pu, ru, nu, gu, sampleRadius, true, false, -1.0, Ls * 0.2) * (Ls * 0.4 / 2.0);
                         }
                         float skyOcc = exp(-dlu * _TrLook4.x);
                         float litness = lerp(_TrLook2.y, 1.0, pow(saturate(_TrLook2.x * scat * day * _TrLook3.w), _TrLook4.y));
@@ -415,13 +873,20 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             // smoke is soft and bright inside), the latter weaker at the rim (dark edge); PLUS the sky, blocked by the smoke around the point
                             // (the core gets less than the rim). The colours are the sun's and the sky's at the place of the smoke (Scatterer).
                             float edgeK = lerp(_TrKsa.w, 1.0, saturate(prof));
-                            float sc = exp(-dl) * directPh + BeerMS(dl) * indirectPh * edgeK;          // dl: the depth the light feels (self-shadow depth setting)
+                            // An unresolved density peak should still receive broad scattered light.
+                            float directT = lerp(exp(-dl), BeerMS(dl), 0.25);
+                            float sc = directT * directPh + BeerMS(dl) * indirectPh * edgeK;          // dl: the depth the light feels (self-shadow depth setting)
                             float3 skyAmb = _TrAmbSky.rgb;
                             float skyL = dot(skyAmb, float3(0.3333, 0.3333, 0.3333));
                             skyAmb = lerp(float3(skyL, skyL, skyL), skyAmb, 0.6);
                             // the clouds of EVE above the smoke: the sun through them (the sky light dims a little under a cloud deck too)
                             float cloudT = EveCloudLight(mul(transpose(R), p) + _TrAnchorW.xyz, normalize(mul(transpose(R), sunL)));
-                            lit = _TrSunRaw.rgb * (sc * _TrKsa.y * day * cloudT) + skyAmb * (BeerMS(prof * 3.0) * _TrKsa.z * lerp(0.15, 1.0, cloudT));
+                            // Broad sky light follows the smooth profile, not individual
+                            // noise peaks that were producing bright and dark patches.
+                            float skyDepth = prof * 3.0;
+                            // Under a cloud the smoke is grey, never black (KSP draws in gamma space: a small value is black on the screen): the cloud scatters
+                            // part of the sun down, and the sky light stays for the most part
+                            lit = _TrSunRaw.rgb * (sc * _TrKsa.y * day * lerp(0.15, 1.0, cloudT)) + skyAmb * (BeerMS(skyDepth) * _TrKsa.z * lerp(0.7, 1.0, cloudT));
                         }
                         lit *= _TrTint.rgb;
                         litCache = lit; dlCache = dl;
@@ -433,8 +898,24 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         // the light of the engine's flame: falls off with the distance from it (the smoke next to the nozzle glows)
                         float3 dfl = p - _TrFlame.xyz;
                         float fl = 1.0 / (1.0 + dot(dfl, dfl) / max(_TrFlame.w * _TrFlame.w, 1.0));
-                        lit += _TrFlameCol.rgb * (fl * fl);
-                        float stepT = exp(-den * ds);
+                        float3 flameLit = _TrFlameCol.rgb * (fl * fl);
+                        // AT NIGHT THE LAMPS OF THE SCENE light the smoke as they light the ground under it (same place, range and strength, the falloff of a Unity
+                        // point light): with only the short light above, the smoke was a black cut-out against the lit pad. By day they are left out.
+                        [branch] if (day < 1.0)
+                        {
+                            float3 lamps = float3(0.0, 0.0, 0.0);
+                            for (int li = 0; li < 4; li++)
+                            {
+                                float3 toLamp = p - _TrLamp[li].xyz;
+                                float x2 = dot(toLamp, toLamp) / max(_TrLamp[li].w * _TrLamp[li].w, 1.0);
+                                lamps += _TrLampCol[li].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 25.0 * x2));
+                            }
+                            lamps *= 0.35 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                  // the rim gets more of it than the core
+                            lamps /= 1.0 + max(lamps.r, max(lamps.g, lamps.b));                // a lamp can be 10 strong: the smoke next to it must not turn white
+                            flameLit = max(flameLit, lamps * (1.0 - day));
+                        }
+                        lit += flameLit;
+                        float stepT = exp(-den * stretch);
                         float a = 1.0 - stepT;
                         // THE HOT EXHAUST GLOWS: next to the nozzle the gas is still hot (a light of its own, not lit), orange fading into the grey smoke;
                         // the heat is squared so the glow dies quickly, and the hottest part is a little whiter
@@ -448,21 +929,18 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         dbgA += wgt * (_TrDebug > 3.5 ? saturate(dl * 0.3) : dot(litCache, float3(0.33, 0.33, 0.33))); dbgB += wgt;
                         T *= stepT;
                     }
-                    tt += ds;
+                    else litTick = 0;                          // a gap in the gas: no light is carried across it
+                    tt += advance;
                 }
-// AERIAL PERSPECTIVE: far smoke is veiled by the air between it and the eye (the colour of the sky at the horizon, by the distance to the smoke)
-                if (distW > 0.0)
-                {
-                    float dd = distAcc / distW;
-                    float hz = (1.0 - exp(-dd * _TrAerial.x)) * _TrAerial.y;
-                    L = lerp(L, _TrHaze.rgb * (1.0 - T), hz);
-                }
+                [branch] if (_TrAerial.y > 0.0 && distW > 0.0)
+                    L = ApplyTrailAerial(L, 1.0 - T, Ow, Dw, distAcc / distW);
+
                 float3 Lc = L * _TrLook2.w;
                 Lc = Lc / (1.0 + 0.12 * max(Lc - 1.0, 0.0));
                 // MOTION VECTORS for the temporal upscaling: the density-weighted point of the smoke on this pixel, where it was a frame ago (it moved with the growth of the
                 // capsules), as a shift in screen uv, weighted like the distance (the resolve divides by the weight)
                 float2 motionUv = float2(0.0, 0.0);
-                if (distW > 1e-4)
+                if (_TrMotionEnabled > 0.5 && distW > 1e-4)
                 {
                     float3 avgL = o + d * (distAcc / distW);
                     float3 dispL = dispAcc / distW;
@@ -476,6 +954,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         motionUv = ((v1.xy / -v1.z) - (v0.xy / -v0.z)) * p11_22 * 0.5 * distW;
                 }
                 fo.aux = float4(distAcc, distW, motionUv);
+                if (_TrCostView > 0.5)
+                {
+                    fo.col = fixed4(saturate(float3(iters / 250.0, gCandidateTests / 2500.0, gNoiseEvaluations / 400.0)), 1.0);
+                    return fo;
+                }
                 if (_TrDebug > 4.5) { fo.col = fixed4(iters / 60.0, denseN / 30.0, 0.0, 1.0); return fo; }        // the cost: red = all steps / 60, green = dense steps / 30
                 if (_TrDebug > 2.5) { float dv = dbgB > 0.0 ? dbgA / dbgB : 0.0; fo.col = fixed4(dv, dv, dv, 1.0 - T); return fo; }
                 fo.col = fixed4(Lc, 1.0 - T);
@@ -516,6 +999,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float _ShadowCastFloor;
             float _ShadowCastDensity;
             int _ShadowCastSteps;
+            float _ShadowCastDistance;
             float _TrShadowOn;             // 0 = this trail casts no shadow on the scene (its own switch, next to the global strength)
             float _TrShadowDbg;            // > 0.5: developer test - tints the whole cast rectangle blue (the pass reaches the screen, whatever the shadow computes)
             float _TrMaskMode;             // 1 = drawn into the sun's shadow mask (a light command buffer: the camera is rebuilt from our own matrices)
@@ -552,14 +1036,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             }
 
             // the coarse density of the smoke at a point (the profile of the capsules, no noise) and the distance to the nearest bound (for the step)
-            float CoarseDensity(float3 p, uint2 blockMask, out float gap)
+            float CoarseDensity(float3 p, uint2 blockMask, out float gap, out float radius)
             {
                 float best = 0.0;
-                gap = 1e9;
-                for (int b = 0; b < _TrBlockCount; b++)
+                gap = 1e9; radius = 1e9;
+                while (any(blockMask != 0u))
                 {
-                    uint bit = b < 32 ? (blockMask.x >> b) & 1u : (blockMask.y >> (b - 32)) & 1u;
-                    if (bit == 0u) continue;
+                    int b = PopBlock(blockMask);
                     float4 bs = _TrBlock[b];
                     float3 bd = p - bs.xyz;
                     if (dot(bd, bd) > bs.w * bs.w) { gap = min(gap, sqrt(dot(bd, bd)) - bs.w); continue; }
@@ -574,14 +1057,20 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float3 ab = B.xyz - A.xyz;
                             float l2 = dot(ab, ab);
                             float3 pa = p - A.xyz;
-                            float h = l2 > 1e-6 ? saturate(dot(pa, ab) / l2) : 0.0;
+                            if (max(M.x, M.y) <= 0.0) continue;
+                            float h = (l2 > 1e-6 ? saturate(dot(pa, ab) / l2) : (B.w > A.w ? 1.0 : 0.0));
                             float3 q = pa - ab * h;
                             float r = lerp(A.w, B.w, h) * 0.85;
                             float d2 = dot(q, q);
-                            if (d2 >= r * r) { gap = min(gap, sqrt(d2) - r); continue; }
+                            if (d2 >= r * r) { gap = min(gap, max(0.0, sqrt(d2) - max(A.w, B.w) * 0.85)); continue; }
+                            // At the faded end of an active segment the density can
+                            // be zero even though the ray is already inside its bound.
+                            gap = 0.0;
+                            radius = min(radius, r);
                             float pr = (1.0 - sqrt(d2) / r) * lerp(M.x, M.y, h);
                             float4 H = _TrSeg[s * 4 + 3];
-                            best = max(best, saturate(pr * 2.2) * M.z * lerp(H.z, H.w, h) * _TrLook.x / max(r, 0.5));
+                            float density = saturate(pr * 2.2) * M.z * lerp(H.z, H.w, h) * _TrLook.x / max(r, 0.5);
+                            best = max(best, density);
                         }
                     }
                 }
@@ -619,14 +1108,25 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float3 sunW = dot(_SmokeSunDir.xyz, _SmokeSunDir.xyz) > 0.0001 ? normalize(_SmokeSunDir.xyz) : normalize(float3(0.3, 0.8, 0.4));
                 if (dot(sunW, _SmokeUpDir.xyz) < -0.05) return fixed4(1, 1, 1, 1);          // the sun is down
 
+                // THE SHADOW MAPS (when they were built this frame): one read of the column of air between the point and the sun - the same numbers the smoke itself is lit with
+                if (_TrSmOn > 0.5)
+                {
+                    float tauMap = TrailMapTau(worldPos + sunW * 0.3);
+                    float trMap = exp(-tauMap * 0.25 * max(_ShadowCastDensity, 0.05) * 2.0);
+                    float shadeMap = lerp(1.0, max(trMap, _ShadowCastFloor), _ShadowCastStrength);
+                    return fixed4(shadeMap, shadeMap, shadeMap, 1.0);
+                }
+
                 float3x3 R = (float3x3)_TrW2L;
                 float3 o = mul(R, worldPos + sunW * 0.3 - _TrAnchorW.xyz);
                 float3 d = normalize(mul(R, sunW));
 
                 uint2 mask = uint2(0, 0);
                 float tmin = 1e9, tmax = 0.0;
-                for (int b = 0; b < _TrBlockCount; b++)
+                uint2 rayCandidates = TrailRayCandidates(o, d, _ShadowCastDistance, _TrBlockCount);
+                while (any(rayCandidates != 0u))
                 {
+                    int b = PopBlock(rayCandidates);
                     float t0, t1;
                     if (RaySphereS(o, d, _TrBlock[b], t0, t1))
                     {
@@ -634,18 +1134,20 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         tmin = min(tmin, max(t0, 0.0)); tmax = max(tmax, t1);
                     }
                 }
+                tmax = min(tmax, _ShadowCastDistance);
                 if (tmax <= tmin) return fixed4(1, 1, 1, 1);
 
                 float tau = 0.0;
-                float t = tmin + 2.0 * IGNs(i.pos.xy);
+                float t = tmin + 0.1 * IGNs(i.pos.xy);
                 int maxIter = max(_ShadowCastSteps * 3, 12);
                 [loop]
                 for (int k = 0; k < maxIter; k++)
                 {
                     if (t >= tmax || tau > 4.0) break;
-                    float gap;
-                    float dens = CoarseDensity(o + d * t, mask, gap);
-                    float stepL = dens > 0.0 ? max(1.5, 0.05 * tmax) : clamp(gap * 0.85, 1.5, 400.0);
+                    float gap, radius;
+                    float dens = CoarseDensity(o + d * t, mask, gap, radius);
+                    float stepL = dens > 0.0 ? clamp(radius * 0.4, 0.15, 25.0) : clamp(gap * 0.85, 0.15, 400.0);
+                    stepL = min(stepL, tmax - t);
                     if (dens > 0.0) tau += dens * stepL;
                     t += stepL;
                 }
@@ -703,6 +1205,231 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // _TrEveCalib.y > 0.5: the in-game overlay - red where our cloud shadow falls (compare with the real shadows on the ground); else the grey value
                 if (_TrEveCalib.y > 0.5) return fixed4(1.0, 0.1, 0.05, (1.0 - v) * 0.75);
                 return fixed4(v, v, v, 1);
+            }
+            ENDCG
+        }
+
+        // THE TRAIL SHADOW MAP (pass 3, drawn by TrailShadowMaps with DrawProcedural: one instance per capsule, 6 vertices, into one cascade at a time).
+        // The capsule is drawn as the quad that covers its projection along the sun; every texel in it gets the exact chord of the capsule (a cone with round caps =
+        // the hull of its two end spheres) along the sun direction: the entry and the exit depth and the mean extinction on that chord. MAX blending (see the header
+        // of the map functions above) keeps the strongest extinction and the widest span per texel.
+        Pass
+        {
+            Name "TrailShadowMap"
+            Blend One One
+            BlendOp Max
+            ZWrite Off
+            ZTest Always
+            Cull Off
+
+            CGPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertM
+            #pragma fragment fragM
+            #include "UnityCG.cginc"
+
+            StructuredBuffer<float4> _TrSeg;       // 4 per segment: see the main pass
+            int _TrSegCount;
+            float4 _TrAnchorW;
+            float4x4 _TrW2L;
+            float4 _TrLook;                        // x = the column of smoke K
+            float4 _TrSmCur;                       // the cascade being drawn: x, y = the centre in the lateral plane (m from the camera), z = half extent (m), w = texels per side
+
+            struct v2fM
+            {
+                float4 pos : SV_POSITION;
+                float2 T : TEXCOORD0;                          // the lateral position of this fragment, metres from the centre of the cascade
+                nointerpolation float4 a : TEXCOORD1;          // lateral x, y, depth, radius of the first end
+                nointerpolation float4 b : TEXCOORD2;          // the same for the second end
+                nointerpolation float4 m : TEXCOORD3;          // fade at the ends, density multiplier at the ends (heat is not needed)
+                nointerpolation float4 k : TEXCOORD4;          // x = the real radius over the drawn radius (squared: what a thin capsule keeps of its weight), y = density of the capsule
+            };
+
+            v2fM vertM (uint vid : SV_VertexID, uint iid : SV_InstanceID)
+            {
+                v2fM o;
+                o.pos = float4(2.0, 2.0, 0.5, 1.0);
+                o.T = float2(0.0, 0.0);
+                o.a = float4(0.0, 0.0, 0.0, 0.0); o.b = o.a; o.m = o.a; o.k = o.a;
+                if ((int)iid >= _TrSegCount) return o;
+
+                float4 A = _TrSeg[iid * 4], B = _TrSeg[iid * 4 + 1], M = _TrSeg[iid * 4 + 2], H = _TrSeg[iid * 4 + 3];
+                if (max(M.x, M.y) <= 0.0) return o;
+
+                float3 wa = mul(A.xyz, (float3x3)_TrW2L) + _TrAnchorW.xyz - _TrSmCam.xyz;
+                float3 wb = mul(B.xyz, (float3x3)_TrW2L) + _TrAnchorW.xyz - _TrSmCam.xyz;
+                float2 a2 = float2(dot(wa, _TrSmEx.xyz), dot(wa, _TrSmEy.xyz)) - _TrSmCur.xy;
+                float2 b2 = float2(dot(wb, _TrSmEx.xyz), dot(wb, _TrSmEy.xyz)) - _TrSmCur.xy;
+                float texel = 2.0 * _TrSmCur.z / _TrSmCur.w;
+                // a capsule thinner than a texel would fall between the texel centres: it is drawn at least 0.75 texel wide and keeps its weight (x radius squared)
+                float minR = 0.75 * texel;
+                float ra = max(A.w * 0.85, minR), rb = max(B.w * 0.85, minR);
+                float rmax = max(ra, rb) + texel;
+                float2 e = b2 - a2;
+                float len = length(e);
+                float2 dir = len > 1e-3 ? e / len : float2(1.0, 0.0);
+                float2 nrm = float2(-dir.y, dir.x);
+                uint corners[6] = { 0, 1, 2, 2, 1, 3 };
+                uint c = corners[vid];
+                float2 p = ((c & 1u) != 0u ? b2 + dir * rmax : a2 - dir * rmax) + nrm * ((c & 2u) != 0u ? rmax : -rmax);
+                float2 ndc = p / _TrSmCur.z;
+                // a render texture starts at the top on this platform: the lateral y grows downward in the texture, the same as the lookup reads it
+                #if UNITY_UV_STARTS_AT_TOP
+                ndc.y = -ndc.y;
+                #endif
+                o.pos = float4(ndc, 0.5, 1.0);
+                o.T = p;
+                o.a = float4(a2, dot(wa, _TrSmEz.xyz) + kSmBias, ra);
+                o.b = float4(b2, dot(wb, _TrSmEz.xyz) + kSmBias, rb);
+                o.m = float4(M.x, M.y, H.z, H.w);
+                float wr = max(A.w * 0.85, 1e-3), wr2 = max(B.w * 0.85, 1e-3);
+                o.k = float4(saturate(min(wr / ra, wr2 / rb)), M.z, 0.0, 0.0);
+                return o;
+            }
+
+            float4 fragM (v2fM i) : SV_Target
+            {
+                float2 T = i.T;
+                float ra = i.a.w, rb = i.b.w;
+                float2 e = i.b.xy - i.a.xy;
+                float2 w0 = i.a.xy - T;
+                float dr = rb - ra;
+                float aa = dot(e, e) - dr * dr;
+                float bb = dot(w0, e) - ra * dr;
+                float cc = dot(w0, w0) - ra * ra;
+                float cd = i.b.z - i.a.z;
+                float disc = bb * bb - aa * cc;
+
+                // the part of the axis (0..1) whose sphere reaches the column: f(h) <= 0. It is one stretch (the spheres are nested or the quadratic is convex), so its
+                // ends are among 0, 1 and the roots. f is the squared lateral distance to the centre minus the squared radius.
+                float4 cand = float4(0.0, 1.0, 0.0, 1.0);
+                if (abs(aa) > 1e-6)
+                {
+                    if (disc >= 0.0)
+                    {
+                        float sq = sqrt(disc);
+                        cand.zw = saturate(float2(-bb - sq, -bb + sq) / aa);
+                    }
+                }
+                else if (abs(bb) > 1e-9) cand.z = cand.w = saturate(-cc / (2.0 * bb));
+                float tol = 1e-4 * (ra + rb) * (ra + rb) + 1e-6;
+                float hl = 2.0, hu = -1.0;
+                [unroll] for (int q = 0; q < 4; q++)
+                {
+                    float h = cand[q];
+                    float fh = (aa * h + 2.0 * bb) * h + cc;
+                    if (fh <= tol) { hl = min(hl, h); hu = max(hu, h); }
+                }
+                if (hl > hu) discard;
+
+                // the entry and the exit: the extremes of centre depth -/+ half chord over that stretch are at its ends or where the derivative vanishes
+                // (checked against a dense sampling of the spheres: the error is a tenth of a millimetre)
+                float k = aa + cd * cd;
+                float ak = aa * k;
+                float2 stat = float2(hl, hu);
+                if (abs(ak) > 1e-9)
+                {
+                    float inner = bb * bb * k * k - ak * (bb * bb + cd * cd * cc);
+                    if (inner >= 0.0) stat = (-bb * k + float2(-1.0, 1.0) * sqrt(inner)) / ak;
+                }
+                else
+                {
+                    float b2q = 2.0 * bb * k;
+                    if (abs(b2q) > 1e-9) stat = float2(-(bb * bb + cd * cd * cc) / b2q, hl);
+                }
+                float4 hs = clamp(float4(hl, hu, stat), hl, hu);
+                float lo = 1e30, hi = -1e30;
+                [unroll] for (int j = 0; j < 4; j++)
+                {
+                    float h = hs[j];
+                    float w = sqrt(max(-((aa * h + 2.0 * bb) * h + cc), 0.0));
+                    float s = i.a.z + h * cd;
+                    lo = min(lo, s - w);
+                    hi = max(hi, s + w);
+                }
+
+                // the weight of the chord: the column of smoke is the same at every radius (the same K / r density law as the view ray), falling to nothing at the rim
+                float hm = 0.5 * (hl + hu);
+                float rm = ra + hm * dr;
+                float fm = (aa * hm + 2.0 * bb) * hm + cc;                    // lateral distance squared minus radius squared at the middle of the stretch
+                float nd2 = saturate(1.0 + fm / max(rm * rm, 1e-6));
+                float fade = lerp(i.m.x, i.m.y, hm);
+                float tau = 1.55 * _TrLook.x * i.k.y * lerp(i.m.z, i.m.w, hm) * saturate(fade) * (1.0 - nd2) * i.k.x * i.k.x;
+                float span = max(hi - lo, 0.5);
+                float sigma = tau / span;
+                if (sigma <= 0.0) discard;
+                return float4(sigma, 2.0 * kSmBias - lo, hi, 0.0);
+            }
+            ENDCG
+        }
+
+        // THE LIGHT MEASUREMENT (developer tool, pass 4, drawn by LightProbe): what EVE's light volume holds at given places, read with the SAME code the smoke uses,
+        // next to the cloud shadow EVE itself has drawn there. Grid mode: one output pixel per place on the screen (position from the camera depth; drawn right
+        // after EVE's shadow pass on the sun light); point mode: one pixel per point of _TrProbePoints. Three outputs, chosen by _TrProbeMode:
+        //   0: direct value, "ambient" value read at the same place, "ambient" value read straight above, cover
+        //   1: EVE's own shadow (read at uv), the same read upside down, height in the shell 0..1, the cloud light our smoke would get
+        //   2: screen uv (grid) or index (points), -, distance from the camera, altitude (m)
+        //   3: the place from the centre of the planet (m, world axes), to repeat the lookup offline on a copy of the volume
+        Pass
+        {
+            Name "LightProbe"
+            ZWrite Off
+            ZTest Always
+            Cull Off
+
+            CGPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertP
+            #pragma fragment fragP
+            #include "UnityCG.cginc"
+
+            sampler2D_float _CameraDepthTexture;
+            sampler2D EVEScreenSpaceShadows;
+            float4 _TrProbePoints[64];
+            float4 _TrProbeSun;            // xyz = toward the sun, w = radius of the planet
+            float4 _TrProbeCam;            // world position of the camera
+            float4 _TrProbeSize;           // size of the output in pixels
+            float _TrProbeGrid, _TrProbeMode;
+            float4x4 _TrProbeInvVP;
+
+            float4 vertP (float4 vertex : POSITION) : SV_POSITION { return float4(vertex.xy * 2.0 - 1.0, UNITY_NEAR_CLIP_VALUE, 1.0); }
+
+            float4 fragP (float4 pos : SV_POSITION) : SV_Target
+            {
+                float2 screenUv = pos.xy / _TrProbeSize.xy;
+                float3 wp; float eve = -1.0, eveFlip = -1.0;
+                if (_TrProbeGrid > 0.5)
+                {
+                    float raw = SAMPLE_DEPTH_TEXTURE_LOD(_CameraDepthTexture, float4(screenUv, 0.0, 0.0));
+                    #if UNITY_REVERSED_Z
+                    if (raw <= 0.0) return float4(-1.0, -1.0, -1.0, -1.0);        // the sky
+                    #else
+                    if (raw >= 1.0) return float4(-1.0, -1.0, -1.0, -1.0);
+                    #endif
+                    // y of the clip position runs against the y of the depth texture (proved from a measurement in game: with it the other way round the
+                    // distances were right and every ray was mirrored up-down - the foreground lay 5 km up, the horizon under the ground)
+                    float4 h4 = mul(_TrProbeInvVP, float4(screenUv.x * 2.0 - 1.0, 1.0 - screenUv.y * 2.0, raw, 1.0));
+                    wp = h4.xyz / h4.w;
+                    eve = tex2Dlod(EVEScreenSpaceShadows, float4(screenUv, 0.0, 0.0)).r;
+                    eveFlip = tex2Dlod(EVEScreenSpaceShadows, float4(screenUv.x, 1.0 - screenUv.y, 0.0, 0.0)).r;
+                }
+                else wp = _TrProbePoints[min((int)pos.x, 63)].xyz;
+
+                float2 uv, uvUp; float h, cover, hUp, coverUp;
+                EveVolumeCoord(EveShellPoint(wp, _TrProbeSun.xyz), uv, h, cover);
+                EveVolumeCoord(EveShellPoint(wp, normalize(wp - _TrEve.yzw)), uvUp, hUp, coverUp);
+                if (_TrProbeMode < 0.5)
+                {
+                    float direct = tex3Dlod(directLightVolume, float4(uv, clamp(h * 0.5, lightVolumeZClamp.x, lightVolumeZClamp.y), 0.0)).r;
+                    float amb = tex3Dlod(directLightVolume, float4(uv, clamp(0.5 + h * 0.5, ambientVolumeZClamp.x, ambientVolumeZClamp.y), 0.0)).r;
+                    float ambUp = tex3Dlod(directLightVolume, float4(uvUp, clamp(0.5 + hUp * 0.5, ambientVolumeZClamp.x, ambientVolumeZClamp.y), 0.0)).r;
+                    return float4(direct, amb, ambUp, cover);
+                }
+                if (_TrProbeMode < 1.5) return float4(eve, eveFlip, h, EveCloudLight(wp, _TrProbeSun.xyz));
+                if (_TrProbeMode < 2.5)
+                    return float4(_TrProbeGrid > 0.5 ? screenUv : float2(floor(pos.x), 0.0), length(wp - _TrProbeCam.xyz),
+                                  length(wp - _TrEve.yzw) - _TrProbeSun.w);
+                return float4(wp - _TrEve.yzw, 1.0);
             }
             ENDCG
         }
