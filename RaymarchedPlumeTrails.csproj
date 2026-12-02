@@ -99,6 +99,11 @@
       <HintPath>$(KSPManagedDir)\UnityEngine.ScreenCaptureModule.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- the keyboard shortcut of the trail dump -->
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(KSPManagedDir)\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="UnityEngine.IMGUIModule">
       <HintPath>$(KSPManagedDir)\UnityEngine.IMGUIModule.dll</HintPath>
       <Private>false</Private>

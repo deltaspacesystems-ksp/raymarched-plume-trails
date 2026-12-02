@@ -6,6 +6,7 @@ namespace RaymarchedPlumeTrails
     public struct EngineSample
     {
         public Vector3 position;
+        public int nozzleId;
         public Vector3 forward;
         public float throttle;
         // Delivered thrust as a fraction of rated. For a solid motor this is the one that
@@ -93,6 +94,7 @@ namespace RaymarchedPlumeTrails
         {
             public int partCount = -1;
             public readonly List<Part> parts = new List<Part>();
+            public readonly float[] maxByKind = new float[8];
             public readonly List<ModuleEngines> engines = new List<ModuleEngines>();
             public readonly List<EnginePlumeProfile> profiles = new List<EnginePlumeProfile>();
             // Waterfall module drawing each engine's flame (null without Waterfall) and the last flame measurement
@@ -177,13 +179,15 @@ namespace RaymarchedPlumeTrails
             return maxThrust;
         }
 
-        public static List<EngineSample> GatherEngineSamples(Vessel vessel, bool forceAllEngines = false)
+        public static List<EngineSample> GatherEngineSamples(Vessel vessel, bool forceAllEngines = false, List<EngineSample> reuse = null)
         {
-            List<EngineSample> samples = new List<EngineSample>();
+            List<EngineSample> samples = reuse ?? new List<EngineSample>();
+            samples.Clear();
             VesselEngines c = EnginesOf(vessel);
             // verniers below a fraction of the strongest engine are ignored - of the strongest engine of the SAME KIND: side boosters are small next to a liquid core,
             // and compared with it they were dropped as verniers, so a rocket with strong liquid engines and solid boosters left no trail from the boosters
-            float[] maxByKind = new float[8];
+            float[] maxByKind = c.maxByKind;
+            System.Array.Clear(maxByKind, 0, maxByKind.Length);
             for (int i = 0; i < c.engines.Count; i++)
             {
                 int k = (int)c.profiles[i].kind;
@@ -231,6 +235,7 @@ namespace RaymarchedPlumeTrails
                     samples.Add(new EngineSample
                     {
                         position = t.position,
+                        nozzleId = t.GetInstanceID(),
                         forward = t.forward,
                         throttle = engine.currentThrottle,
                         thrustFraction = engine.maxThrust > 0.001f
@@ -484,9 +489,10 @@ namespace RaymarchedPlumeTrails
             return new List<HashSet<uint>>(groups.Values);
         }
 
-        public static List<EngineSample> FilterSamplesByPartIds(List<EngineSample> samples, HashSet<uint> partIds)
+        public static List<EngineSample> FilterSamplesByPartIds(List<EngineSample> samples, HashSet<uint> partIds, List<EngineSample> reuse = null)
         {
-            List<EngineSample> result = new List<EngineSample>();
+            List<EngineSample> result = reuse ?? new List<EngineSample>();
+            result.Clear();
             foreach (EngineSample s in samples)
             {
                 if (partIds.Contains(s.partId)) result.Add(s);

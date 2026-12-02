@@ -372,7 +372,7 @@ namespace RaymarchedPlumeTrails
         // Waterfall (engine-flame mod): read the flame's real length and width. The smoke starts at WaterfallHandoff x the
         // flame length (so it continues from the flame instead of overlapping it); the haze wraps WaterfallHazeLength x it.
         public static bool WaterfallIntegration = true;
-        public static float WaterfallHandoff = 0.7f;
+        public static float WaterfallHandoff = 0.4f;
         public static float WaterfallHazeLength = 0.6f;
         // Volumetric explosions replace the stock blast effect (fireball + smoke cloud, size from the energy)
         // Physics mode: the smoke's release radius is matched to the flame's width (x this) so it continues the flame
@@ -480,27 +480,31 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailGlow = 1.0f;            // how strongly the hot exhaust next to the nozzle glows (the orange start of the trail)
         public static bool NewTrailPowder = false;          // the powdery fringe around the edge: off by default (a matter of taste)
         public static float NewTrailDust = 0.7f;            // the powdery fringe around the edge (fine grains of thin smoke), 0 = a clean edge
-        public static bool NewTrailRoot = true;             // the new trail grows out of the flame (a tapering root from inside the flame) instead of starting as a round cap below it
+        public static float NewTrailTailSeconds = 30f;      // s: after a solid motor burns out it keeps giving off a faint smoke this long (0 = off)
+        public static float NewTrailTailDensity = 0.12f;    // how dense that smoke is at burnout, as a share of the burning trail (it fades to nothing)
+        public static float NewTrailRootWidth = 0.6f;       // the width of the root at the nozzle, as a share of the nozzle radius (1 = the old, wider root that could swell out over the bell)
+        public static bool NewTrailRoot = true;            // the new trail grows out of the flame (a tapering root from inside the flame) instead of starting as a round cap below it
         public static bool HideStockSmoke = true;           // with the new trail on: hides the particle smoke the engine parts bring themselves (the thread between the flame and our trail)
         public static bool HideOldTrail = true;             // hides the old trail (puffs) only: the pad, the plumes, the explosions and the new trail stay
-        public static float NewTrailMaxRadius = 70f;        // the radius the smoke grows to (m)
+        public static float NewTrailMaxRadius = 45f;        // the radius the smoke grows to (m)
         public static float NewTrailGrowTau = 6f;          // the time of growth (s)
         public static float NewTrailLife = 300f;            // the life of the smoke (s), it fades over the last 45%
-        public static float NewTrailDensityK = 8f;           // the column of smoke: density = K / radius (like KSA: soft, lit through; 30 was a solid lump)
+        public static float NewTrailDensityK = 8f;           // optical density control. The renderer compresses high values before dividing by radius.
+        public static bool NewTrailSoftDensity = false;      // false = the classic density law (the control is the extinction, a firm edge, as in the first 1.1.0 build); true = the soft law of build 12 (high values compressed, feathered edge, a weaker erosion inside)
         public static float NewTrailErosion = 0.8f;         // how deep the noise cuts into the shape (0..1)
         public static float NewTrailSharpness = 0.8f;       // the sharpness of the eroded edge (KSA 0.95; 0.45 with the thin smoke of K 8 read as fog)
         public static float NewTrailLightSoft = 0.4f;       // the edge sharpness the LIGHT march sees (the eye sees NewTrailSharpness): soft shadows inside the smoke (0 = same as the eye)
         // THE TRAIL BY ENGINE TYPE: how much smoke (density) and how wide (size) the trail of an engine that burns this is, relative to a solid motor (1). 0 density = no trail
-        public static float TrailDensSolid = 1f, TrailSizeSolid = 1f;
-        public static float TrailDensKerolox = 0.5f, TrailSizeKerolox = 0.7f;
-        public static float TrailDensHydrolox = 0f, TrailSizeHydrolox = 0.5f;
-        public static float TrailDensMethalox = 0.25f, TrailSizeMethalox = 0.6f;
+        public static float TrailDensSolid = 1f, TrailSizeSolid = 0.85f;
+        public static float TrailDensKerolox = 0.8f, TrailSizeKerolox = 0.85f;
+        public static float TrailDensHydrolox = 0.35f, TrailSizeHydrolox = 0.65f;
+        public static float TrailDensMethalox = 0.5f, TrailSizeMethalox = 0.7f;
         public static float TrailDensHypergolic = 0.3f, TrailSizeHypergolic = 0.6f;
         public static float TrailDensNuclear = 0f, TrailSizeNuclear = 0.5f;
-        public static bool TrailOnlySolid = true;       // on: only solid boosters leave a trail; off: every engine leaves the trail of a solid motor
+        public static bool TrailOnlySolid = true;       // on: solids only; off: use the individual propellant profiles
         public static float TrailDensity(PlumeKind k)
         {
-            if (!TrailOnlySolid) return k == PlumeKind.None ? 0f : TrailDensSolid;
+            if (TrailOnlySolid && k != PlumeKind.Solid) return 0f;
             switch (k)
             {
                 case PlumeKind.Solid: return TrailDensSolid;
@@ -512,9 +516,18 @@ namespace RaymarchedPlumeTrails
                 default: return 0f;
             }
         }
+        // Art-directed persistence and spread of each atmospheric trail, relative to SRBs.
+        public static float TrailPersistence(PlumeKind k)
+        {
+            switch (k) { case PlumeKind.Hydrolox: return 0.12f; case PlumeKind.Methalox: return 0.35f; default: return 1f; }
+        }
+        public static float TrailSpread(PlumeKind k)
+        {
+            switch (k) { case PlumeKind.Hydrolox: return 0.65f; case PlumeKind.Methalox: return 0.75f; case PlumeKind.Kerolox: return 0.85f; default: return 1f; }
+        }
+
         public static float TrailSize(PlumeKind k)
         {
-            if (!TrailOnlySolid) return TrailSizeSolid;
             switch (k)
             {
                 case PlumeKind.Solid: return TrailSizeSolid;
@@ -535,9 +548,18 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailLightReach = 1.2f;      // the length of the light march (in radii)
         public static float NewTrailSkyOcc = 0.8f;          // how much the smoke above blocks the sky light (dark undersides)
         public static float NewTrailEngineLight = 1.0f;     // the light of the engine's flame on the smoke next to it (0 = off)
+        public static float NewTrailNoiseMip = 0.25f;        // the noise is read at the mip of the step of the ray (the footprint x this; 0 = always the finest level, 0.25 = two levels sharper than the step)
+        public static float NewTrailLod = 1f;                // level of detail: the trail uses every 2nd node beyond 1 km and every 4th beyond 3 km from the camera (x the distances; 0 = off)
+        public static bool NewTrailMergeNozzles = true;     // close nozzles pointing the same way hand over to one common column; off = every nozzle keeps its own trail
+        public static float NewTrailJetPush = 1f;          // how hard the jet of a nozzle throws the fresh smoke on: 1 = by the jet law (TrailJet: it also widens it), 0 = it stays where it is born
+        public static float NewTrailRise = 0.5f;             // m/s: how fast the heat lifts the smoke at first (it slows down with the age)
+        public static float NewTrailLively = 1.4f;           // x the wander of the column, and how fast it moves on (0 = frozen where it was laid)
         public static float NewTrailWobble = 0.3f;           // how much the width wanders and the column meanders (0 = a straight machined cone)
         public static bool NewTrailAerial = false;          // aerial perspective (far smoke veiled by the air): off for now, to be done properly later
         public static bool NewTrailShadow = true;           // the trail casts a shadow on the ground and the scene (strength and floor: the cast shadow settings)
+        public static bool NewTrailLightEverySample = true;  // every sample of the smoke gets its own light while the ray lets through more than a tenth; off = reused for 2-4 samples (faster, flat plates)
+        public static bool NewTrailShadowMap = true;        // the cast shadow and the far part of the light of the trail come from shadow maps (cascades drawn from the sun); off = every pixel marches a ray toward the sun
+        public static float NewTrailFarShadow = 0.5f;       // how much of the smoke farther toward the sun than the light march reaches (from the maps) shades the smoke itself (0 = none)
         public static float NewTrailDetail = 0f;           // the second, smaller scale of lobes (cauliflower) on the big ones
         public static float NewTrailSilver = 6f;            // the light that shines through the thin parts of the smoke toward the sun (silver lining), 0 = off
         public static float NewTrailTint = 0.4f;           // how much of the colour of the light (low sun, sky, ground) the smoke keeps: 0 = neutral grey, 1 = all of it
@@ -548,6 +570,10 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailAmbient = 0.35f;       // the least light (shadow floor)
         public static float NewTrailDarkEdge = 0.2f;        // the multiple scattering at the rim (1 = no dark edge)
 
+        public static bool TrailSpatialIndex = true;
+        public static bool TrailLightRayCulling = true;
+        public static bool TrailDepthSlices = true;
+        public static bool TrailCostDebug = false;
         public static float ShadowCastDebug = 0f;
 
         // Brightness of the lit side. The shader's default is already at the ceiling,

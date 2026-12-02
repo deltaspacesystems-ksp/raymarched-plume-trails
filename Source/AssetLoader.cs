@@ -12,6 +12,8 @@ namespace RaymarchedPlumeTrails
         public static Shader PlumeCoreShader;
         public static ComputeShader SmokeVolumeSplatCompute;
         public static RenderTexture NoiseTexture;
+        // the noise volumes have mip levels and a read-back of one of them proved they are filled: only then may the shader read the coarser levels (see NoiseMips)
+        public static volatile bool NoiseMipsOk;
         public static RenderTexture WorleyTexture;          // the noise of the new trail (inverted worley fbm)
     }
 
@@ -29,10 +31,19 @@ namespace RaymarchedPlumeTrails
         private const string SmokeCompositeShaderAssetName = "SmokeComposite";
 
         // Directory this DLL was loaded from, i.e. <GameData>/<whatever>/Plugins.
+        // A hot-reloaded DLL is loaded from memory and has no location of its own: the game's list of mods still knows the file.
+        // Kept from the first call (the start of the mod): at the next reload the game's list already holds the NEW DLL, and the old one, which saves
+        // the settings while it shuts down, would no longer find itself in it
+        private static string assemblyDirectory;
         internal static string AssemblyDirectory()
         {
-            return Path.GetDirectoryName(
-                System.Reflection.Assembly.GetExecutingAssembly().Location);
+            if (assemblyDirectory != null) return assemblyDirectory;
+            System.Reflection.Assembly self = System.Reflection.Assembly.GetExecutingAssembly();
+            string file = self.Location;
+            if (string.IsNullOrEmpty(file))
+                foreach (AssemblyLoader.LoadedAssembly a in AssemblyLoader.loadedAssemblies)
+                    if (a.assembly == self) file = a.path;
+            return assemblyDirectory = string.IsNullOrEmpty(file) ? null : Path.GetDirectoryName(file);
         }
 
         // Finds the bundle relative to the ASSEMBLY rather than a hardcoded folder name,
@@ -156,6 +167,70 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
             bundle.Unload(false);
         }
 
+        // RELOADING THE SHADERS WHILE THE GAME RUNS (Ctrl+Shift+B): the bundle file is read again, the new shaders are put into the materials that already exist
+        // (they keep their values and stay in their command buffers, so nothing has to be built again) and the noise is baked again by the new compute shader.
+        // Anything missing or unreadable: nothing is changed. Only the shaders: a change that also needs a new DLL needs a restart of the game.
+        // shortcut: the old shaders stay in memory until the game is closed - fine for development.
+        public static void ReloadShaders()
+        {
+            string result;
+            try { result = Reload(); }
+            catch (System.Exception e)
+            {
+                result = "FAILED: " + e.Message;
+                Debug.LogError("[PlumeTrails] shader reload: " + e);
+            }
+            Debug.Log("[PlumeTrails] shader reload: " + result);
+            ScreenMessages.PostScreenMessage("Plume Trails: " + result, 5f, ScreenMessageStyle.UPPER_CENTER);
+        }
+
+        private static string Reload()
+        {
+            if (!assetsLoaded) return "nothing to reload, the assets were never loaded (the mod is off)";
+            string path = ResolveBundlePath();
+            if (path == null) return "FAILED: the bundle file was not found";
+            // from memory: the file is read now and is not held open, it can be replaced again at any time
+            AssetBundle bundle = AssetBundle.LoadFromMemory(File.ReadAllBytes(path));
+            if (bundle == null) return "FAILED: the bundle could not be loaded (half written?), the old shaders stay";
+            try
+            {
+                string[] names = { SmokeCompositeShaderAssetName, "PlumeCore", "TrailCapsules", "HeatHaze" };
+                Shader[] old = { ShaderCache.SmokeCompositeShader, ShaderCache.PlumeCoreShader, CapsuleTrail.TrailShader, ShaderCache.HeatHazeShader };
+                Shader[] fresh = new Shader[names.Length];
+                for (int i = 0; i < names.Length; i++)
+                {
+                    fresh[i] = bundle.LoadAsset<Shader>(names[i]);
+                    if (fresh[i] == null || !fresh[i].isSupported) return "FAILED: shader " + names[i] + " is missing or broken, the old shaders stay";
+                }
+                ComputeShader compute = bundle.LoadAsset<ComputeShader>(SmokeVolumeSplatComputeAssetName);
+                if (compute == null) return "FAILED: the compute shader is missing, the old shaders stay";
+
+                int materials = 0;
+                foreach (Material m in Resources.FindObjectsOfTypeAll<Material>())
+                {
+                    int i = System.Array.IndexOf(old, m.shader);
+                    if (i < 0) continue;
+                    int queue = m.renderQueue;
+                    m.shader = fresh[i];
+                    m.renderQueue = queue;
+                    materials++;
+                }
+                ShaderCache.SmokeCompositeShader = fresh[0];
+                ShaderCache.PlumeCoreShader = fresh[1];
+                CapsuleTrail.TrailShader = fresh[2];
+                ShaderCache.HeatHazeShader = fresh[3];
+
+                RenderTexture oldNoise = ShaderCache.NoiseTexture, oldWorley = ShaderCache.WorleyTexture;
+                ShaderCache.SmokeVolumeSplatCompute = compute;
+                BakeNoiseTexture(compute);
+                if (oldNoise != null && ShaderCache.NoiseTexture != oldNoise) { oldNoise.Release(); Destroy(oldNoise); }
+                if (oldWorley != null && ShaderCache.WorleyTexture != oldWorley) { oldWorley.Release(); Destroy(oldWorley); }
+                TrailShadowMaps.Retry();
+                return "shaders reloaded (" + materials + " materials, bundle of " + File.GetLastWriteTime(path).ToString("HH:mm:ss") + ")";
+            }
+            finally { bundle.Unload(false); }
+        }
+
         // Bakes the tileable noise volume once per session, replacing the procedural
         // fbm/perlin-worley the fragment shader used to evaluate at every density sample
         // (~500 hash calls each, up to ~160 samples per pixel) with a few 3D fetches.
@@ -205,7 +280,8 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
                 // but only if sampling wraps instead of clamping at the faces
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Trilinear,
-                useMipMap = false
+                useMipMap = true,
+                autoGenerateMips = false
             };
             // Create() returning false is the last silent failure in this chain - a
             // writable 3D target can be refused even where compute itself is supported.
@@ -225,6 +301,7 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
             int groups = NoiseResolution / 4; // kernel is [numthreads(4,4,4)]
             compute.Dispatch(kernel, groups, groups, groups);
 
+            tex.GenerateMips();
             ShaderCache.NoiseTexture = tex;
             Shader.SetGlobalTexture("_RaymarchedPlumeTrailsNoise", tex);
             BakeWorleyTexture(compute);
@@ -249,7 +326,8 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
                 enableRandomWrite = true,
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Trilinear,
-                useMipMap = false
+                useMipMap = true,
+                autoGenerateMips = false
             };
             if (!wt.Create()) { Debug.LogError("[PlumeTrails] could not create the worley noise volume"); return; }
             ComputeBuffer stats = new ComputeBuffer(2, 4);
@@ -264,9 +342,32 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
             compute.SetTexture(kn, "_WorleyOut", wt); compute.SetBuffer(kn, "_WorleyStats", stats);
             compute.Dispatch(kn, groups, groups, groups);
             stats.Release();
+            wt.GenerateMips();
+            VerifyNoiseMips(wt);
             ShaderCache.WorleyTexture = wt;
             Shader.SetGlobalTexture("_TrWorleyNoise", wt);
             Debug.Log("[PlumeTrails] Baked the " + NoiseResolution + "^3 worley noise of the trail (" + WorleyCells + " cells, " + WorleyOctaves + " octaves).");
+        }
+
+        // THE MIPS OF THE NOISE: the shader reads the noise at the level that matches the step of the ray (finer detail than a step can show only aliases into sparkle and
+        // flicker). A render texture that was asked to make its mips may silently leave them empty on some devices, and an empty mip would turn the smoke transparent: so a level
+        // is read back from the GPU and the coarser levels are used only when it holds noise (its mean is the mean of the normalised noise, far from zero).
+        private static void VerifyNoiseMips(RenderTexture wt)
+        {
+            ShaderCache.NoiseMipsOk = false;
+            if (!SystemInfo.supportsAsyncGPUReadback) { Debug.Log("[PlumeTrails] noise mips: no async read-back on this device, the noise is read at its finest level."); return; }
+            UnityEngine.Rendering.AsyncGPUReadback.Request(wt, 3, request =>
+            {
+                if (request.hasError) { Debug.Log("[PlumeTrails] noise mips: the read-back failed, the noise is read at its finest level."); return; }
+                var data = request.GetData<ushort>();
+                int n = data.Length;
+                if (n == 0) return;
+                float sum = 0f;
+                for (int i = 0; i < n; i++) sum += Mathf.HalfToFloat(data[i]);
+                float mean = sum / n;
+                ShaderCache.NoiseMipsOk = mean > 0.05f && mean < 0.95f;
+                Debug.Log(string.Format("[PlumeTrails] noise mips: level 3 holds {0} values, mean {1:F3} -> {2}", n, mean, ShaderCache.NoiseMipsOk ? "used" : "NOT used (empty)"));
+            });
         }
 
         private static void LoadShaderFromMaterial(AssetBundle bundle, string materialAssetName, ref Shader target)

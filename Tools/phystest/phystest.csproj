@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net472</TargetFramework><LangVersion>latest</LangVersion><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" /><Compile Include="../../Source/PuffPhysics.cs" />
+    <Reference Include="UnityEngine.CoreModule"><HintPath>C:\ksp for mod testing\KSP_x64_Data\Managed\UnityEngine.CoreModule.dll</HintPath></Reference>
+    <Reference Include="UnityEngine"><HintPath>C:\ksp for mod testing\KSP_x64_Data\Managed\UnityEngine.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

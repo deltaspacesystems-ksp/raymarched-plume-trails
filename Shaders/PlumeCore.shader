@@ -48,7 +48,7 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
             float4 _PlumeH;       // the surface the flame hits: x = distance along the axis (0 = none), yzw = its normal in the plume frame, facing the flame
             float4 _PlumeG;       // x = far-field (vacuum fan) weight: EXPERIMENTAL, 0 = off; y = floor of the afterburning glow strength; z = thickening of the turned flame; w = STREAK (0..1): the long, smooth, narrow streak of a long exposure
             float4 _PlumeE;       // seed, steps, density of the surrounding air (0..1), unused
-            float4 _PlumeJ;       // x = SPARKS (burning alumina particles flying in the plume, 0 = none), y = SOOT FRINGE (dark smoke that absorbs at the edge of the flame), zw unused
+            float4 _PlumeJ;       // x = SPARKS (burning alumina particles flying in the plume, 0 = none), yzw unused
             float4 _PlumeCoreCol; // gas colour in the core
             float4 _PlumeRimCol;  // gas colour at the edge
             float4 _PlumeKnotCol; // gas colour in the shock knots
@@ -129,14 +129,15 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 float rEnv = 1.6 * (rbE + 0.9 * spread * max(0.0, x - 0.6 * Lc) + 2.0 * bE) + 1.1 * tailE * (0.9 * De + 0.12 * x);
                 if (sqrt(y * y + z * z) > max(rEnv, mdR * 1.3)) return;
 
-                // time (wrapped: float precision) and the speed at which the large turbulent structures are carried (Papamoschou & Roshko:
-                // the convective velocity, computed on the CPU in PlumePhysics) - hundreds of m/s for a rocket, so the tail seethes
+                // time (wrapped: float precision) and the speed at which the turbulence is SHOWN to move. The real convective speed (Papamoschou & Roshko, computed on
+                // the CPU) is hundreds of m/s: at 30 frames a second a structure then jumps many times its own size each frame and the plume turns into boiling, crawling
+                // balls. Shown no faster than 16 exit diameters a second - about half an exit diameter per frame, under half of the finest structure along the flow.
                 float tm = _PlumeE.w > 0.0 ? _PlumeE.w : fmod(_Time.y, 300.0);
-                float adv = tm * max(_PlumeE.z, 5.0);
+                float adv = tm * clamp(_PlumeE.z, 5.0, 16.0 * De);
                 // RAGING TAIL: where the shock diamonds end the jet is a turbulent flame - tongues that lash sideways, pinch off and
                 // flare, carried downstream fast. The whole column is bent by large, quickly moving eddies that grow with distance.
                 float tail = Sm(0.7 * Lc, 2.2 * Lc, x);
-                float3 wq = float3(x - adv, y, z) / (1.6 * De) + seed;
+                float3 wq = float3((x - adv) * 0.5, y, z) / (1.6 * De) + seed;
                 float wy = Nz(wq) - 0.5, wz = Nz(wq + float3(5.2, 1.7, 9.1)) - 0.5;
                 float bendK = tail * (0.9 * De + lerp(0.12, 0.03, stk) * x) * (1.0 - 0.6 * stk);
                 float rS = sqrt(y * y + z * z);          // the shock cells live in the core: the eddies do not bend them (before the train breaks)
@@ -151,13 +152,14 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 // the shear layer rolls up from the nozzle lip: ripples on the edge from the very start (Kelvin-Helmholtz), the whole body breaks up later
                 float turbAmp = (0.04 + 0.30 * Sm(0.5 * Lc, 2.4 * Lc, x)) * (1.0 - 0.75 * stk);
                 // life: the eddies are carried downstream by the flow, the whole jet flaps a little, the cells breathe
-                float3 pw = float3(x - adv, y + 0.03 * De * sin(tm * 17.0 + seed), z + 0.03 * De * cos(tm * 13.0 + seed)) + seed;
+                // (the structures are drawn out along the flow, as an exposure sees fast gas: streaks, not balls)
+                float3 pw = float3((x - adv) * 0.35, y + 0.03 * De * sin(tm * 7.0 + seed), z + 0.03 * De * cos(tm * 5.3 + seed)) + seed;
                 float nEdge = Nz(pw / (0.9 * De)) - 0.5;
                 float nDens = Nz(pw / (0.45 * De) + 11.0);
                 float nStreak = Nz(float3(pw.x / (3.2 * De) + 3.0, pw.y / (0.30 * De), pw.z / (0.30 * De) + 8.0));
                 float streak = 1.0 + growth * (1.7 * (nStreak - 0.45));
                 // flame intermittency: bright bursts and dark gaps travelling down the tail
-                float burst = Nz(float3((x - adv) / (2.2 * De), y / (1.1 * De), z / (1.1 * De)) + seed * 1.7);
+                float burst = Nz(float3((x - adv) / (6.0 * De), y / (1.1 * De), z / (1.1 * De)) + seed * 1.7);
                 streak *= lerp(1.0, 0.25 + 1.9 * burst * burst, tail * (1.0 - 0.8 * _PlumeG.w));
                 float rT = r * (1.0 + 1.5 * turbAmp * nEdge);
                 float b = 0.025 * rb + 0.10 * spread * x;
@@ -190,17 +192,14 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 }
 
                 // shock cells from geometry: |r| = rRef |1 - 2u| (incident shock down to the axis at u = 0.5, reflected back up)
-                // The shock-cell train (NASA GRC, Wernet et al. 2021, PIV of M 1.4-2.0 jets): the first ~4 cells are stable in size and
-                // position; beyond them large turbulent structures distort and break the train, STRETCH it (5, 6, 7+ cells, further than the
-                // mean potential core) and after they pass it snaps back to ~4. The count is a random function of time.
-                float Lsb = Ls * (1.0 + 0.012 * sin(tm * 23.0 + seed));
+                // The diamonds STAND STILL in the frame of the nozzle: their place follows from the distance along the axis alone. What lives is slow: the cells breathe a
+                // little and the train gets longer and shorter (NASA GRC, Wernet et al. 2021: the first ~4 cells are stable, the ones beyond come and go).
+                float Lsb = Ls * (1.0 + 0.008 * sin(tm * 3.1 + seed));
                 float ci0 = x / Ls;
                 float nBase = clamp(1.3 * Lc / Ls, 4.0, 9.0);
-                float Nt = Nz(float3(tm * max(_PlumeE.z, 5.0) / max(Lc, 1.0) * 0.9, seed * 1.3, 4.0));
+                float Nt = Nz(float3(tm * 0.6, seed * 1.3, 4.0));
                 float nVis = 5.6 + (nBase * 1.25 - 5.6) * Sm(0.3, 0.8, Nt);
-                float distort = Sm(3.5, 6.0, ci0) * (Nz(float3((x - adv) / (1.4 * De), y / (1.4 * De), z / (1.4 * De)) + seed * 0.7) - 0.5);
-                float xs = x + 0.7 * Ls * distort;
-                float u = xs / Lsb - floor(xs / Lsb);
+                float u = x / Lsb - floor(x / Lsb);
                 float dShock = abs(rS - rRef * abs(1.0 - 2.0 * u));
                 float lineW = 0.045 * rRef + 0.002 * x;
                 float shockLine = exp(-pow(dShock / lineW, 2.0));
@@ -209,7 +208,7 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 float knot = knotU * knotR;
                 float compressed = Sm(0.0, 0.25, u) * (1.0 - Sm(0.75, 1.0, u)) * saturate(1.0 - rS / max(rb, 1e-3));
                 float cellFade = (1.0 - Sm(5.0, nVis + 1.2, ci0)) * exp(-x / (9.0 * Lc));
-                float amp = shockStrength * cellFade * (0.55 + 0.45 * _PlumeF.y) * (0.88 + 0.12 * sin(tm * 47.0 + seed * 3.0) * sin(tm * 29.0 + x * 0.7));
+                float amp = shockStrength * cellFade * (0.55 + 0.45 * _PlumeF.y) * (0.94 + 0.06 * sin(tm * 7.1 + seed * 3.0) * sin(tm * 4.3 + x * 0.7));
                 // the diamonds of real plumes are soft bright knots on the axis with a faint glow around them - not outlined rhombi
                 float shock = amp * (3.2 * knot + 0.22 * shockLine * (1.0 - 0.6 * knotR) + 0.70 * compressed);
 
@@ -217,7 +216,8 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 // a freely expanding gas cools as it expands: T ~ rho^(gamma-1) ~ R^(-2(gamma-1))  (2(gamma-1) = 4 / (2/(gamma-1)))
                 float vacCool = lerp(1.0, pow(vacQ, 4.0 / max(_PlumeF.w, 0.5)), vacW);
                 float Tcore = Ta + (Te - Ta) * decay * vacCool;
-                Tcore *= 1.0 + 2.4 * shock;
+                // (the light goes with T^4: an unbounded rise made each diamond tens of times brighter than the gas beside it - a string of separate balls)
+                Tcore *= 1.0 + min(2.4 * shock, 0.22);
                 float dens = lerp(pow(0.5 * De / max(rBody, 0.1 * De), 2.0), vacDens, vacW) * (1.0 + 0.9 * shock) * thr;
                 float sigmaCore = 0.30 * lerp(1.0, 0.3, vacW) * sootK * dens * (0.6 + 0.8 * nDens) * streak * wBody * decay * exp(-x / (lerp(3.0, 40.0, _PlumeG.w) * Lc));
                 float Tlum = Tcore + radBoost * decay + 750.0 * stk * exp(-x / (7.0 * Lc));
@@ -249,7 +249,7 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
 
                 // the gas's own line emission: pink core, blue-violet edge, pink-white in the knots, streaked downstream
                 float gasShape = wBody * decay * pow(0.5 * De / max(rBody, 0.1 * De), 2.0) * thr;
-                float gasE = gasK * gasShape * (0.10 + 2.6 * shock) * streak * (0.55 + 0.9 * nDens);
+                float gasE = gasK * gasShape * (0.55 + 1.2 * shock) * streak * (0.55 + 0.9 * nDens);      // the gas between the diamonds glows too
                 if (gasE > 0.0)
                 {
                     float edge = Sm(0.45, 1.0, r / max(rBody, 1e-3));
@@ -261,17 +261,10 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 // SPARKS: burning particles of the exhaust (alumina in a solid motor) streaking down the plume - sparse bright points, brighter near the core
                 if (_PlumeJ.x > 0.001)
                 {
-                    float3 sq = float3((x - adv * 1.25) / (0.55 * De + 0.004 * x), y / (0.20 * De), z / (0.20 * De)) + seed * 3.1;
+                    float3 sq = float3((x - adv * 1.25) / (1.6 * De + 0.004 * x), y / (0.20 * De), z / (0.20 * De)) + seed * 3.1;
                     float spk = smoothstep(0.80, 0.93, Nz(sq)) * smoothstep(0.05 * De, 0.9 * rb + 0.02 * x, 1.4 * rb - r + 0.5 * rb);
                     j += float3(1.0, 0.82, 0.55) * (spk * _PlumeJ.x * (1.0 + 4.0 * decay) * thr);
                     sigma += 0.02 * spk * _PlumeJ.x;
-                }
-                // SOOT FRINGE: smoke at the edge of the flame, it absorbs the light behind it (the brown-black rim of a booster firing)
-                if (_PlumeJ.y > 0.001)
-                {
-                    float rim = Sm(0.55, 1.05, r / max(rBody + 1.5 * b, 1e-3)) * (1.0 - Sm(1.05, 1.9, r / max(rBody + 1.5 * b, 1e-3)));
-                    float edgeN = 0.5 + 0.9 * Nz(float3(x - adv * 0.6, y, z) / (0.7 * De) + seed * 2.0);
-                    sigma += 0.55 * _PlumeJ.y * rim * edgeN * Sm(0.3 * Lc, 1.2 * Lc, x) * thr / (1.0 + 0.002 * x);
                 }
                 float halo = exp(-pow(r / (1.7 * rb + lerp(0.05, 0.022, stk) * x + 0.25 * De), 2.0)) * decay * thr * Sm(0.0, 0.3 * Lc, x) * (1.0 - Sm(0.45 * _PlumeAxis.w, 0.9 * _PlumeAxis.w, r));
                 j += Blackbody(1650.0) * (0.11 * halo * max(sootK, 0.35));
@@ -418,11 +411,9 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                     float wgt = a + dot(dL, float3(0.33, 0.33, 0.33)) * _PlumeD.w;      // how much this sample shows: opacity plus light
                     distAcc += tt * wgt; distW += wgt;
                     L += dL;
-                    T *= exp(-sg * ds);
+                    T *= exp(-sg * dsN);           // the same length as the light above: with another one the long streak turns black
                     // empty space (the bounding cylinder is mostly air beside a thin column) is crossed in 3 times longer steps
-                    float stepNow = ds;
-                    if (_PlumeG.w > 0.01) stepNow = clamp(0.09 * (0.5 * De + 0.09 * max(p.x, 0.0)), 0.02 * De, 22.0);
-                    tt += (sg <= 0.0 && dot(em, float3(1.0, 1.0, 1.0)) <= 0.0) ? 3.0 * stepNow : stepNow;
+                    tt += (sg <= 0.0 && dot(em, float3(1.0, 1.0, 1.0)) <= 0.0) ? 3.0 * dsN : dsN;
                 }
                 // tone compression keeps the hot core from clipping flat
                 float3 Lc = 1.0 - exp(-L * _PlumeD.w);

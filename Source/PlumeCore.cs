@@ -30,7 +30,6 @@ namespace RaymarchedPlumeTrails
         private readonly Dictionary<PartModule, float> hideStamp = new Dictionary<PartModule, float>();
         private readonly HashSet<PartModule> hiddenWaterfall = new HashSet<PartModule>();   // Waterfall flames switched off by us: given back when the physical plume is off
         private readonly List<Candidate> cands = new List<Candidate>(64);
-        private static Mesh cubeMesh;
 
         private struct Candidate
         {
@@ -342,15 +341,9 @@ namespace RaymarchedPlumeTrails
 
         private Plume Create()
         {
-            if (cubeMesh == null)
-            {
-                GameObject tmp = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                cubeMesh = tmp.GetComponent<MeshFilter>().sharedMesh;
-                Destroy(tmp);
-            }
             Plume p = new Plume { seed = Random.value * 50f, born = Time.time, nextLog = Time.time };
             p.go = new GameObject("PlumeTrails.Plume");
-            p.go.AddComponent<MeshFilter>().sharedMesh = cubeMesh;
+            p.go.AddComponent<MeshFilter>().sharedMesh = VolumeProxyMesh.Cube;
             p.mr = p.go.AddComponent<MeshRenderer>();
             p.mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             p.mr.receiveShadows = false;

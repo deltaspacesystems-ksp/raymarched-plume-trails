@@ -32,6 +32,9 @@ namespace RaymarchedPlumeTrails
             if (r0 < 1.0) return Color.white;
             Vector3 up = rel / (float)r0;
             double mu = Vector3.Dot(up, toSun);
+            // a place under the ground (the middle of the box of a long curved trail lies there) would see the sun through a hundred
+            // kilometres of the densest air and come out deep red: the light is taken at the ground there
+            if (r0 < body.Radius) r0 = body.Radius;
             double alt = r0 - body.Radius;
             if (alt > body.atmosphereDepth) return Color.white;                     // above the air: the sun has no colour of its own
             long key = ((long)body.flightGlobalsIndex << 40) ^ ((long)(alt / (alt < 3000.0 ? 100.0 : 500.0)) << 20) ^ (long)(System.Math.Round(mu * 300.0) + 400.0);

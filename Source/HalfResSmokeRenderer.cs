@@ -41,7 +41,7 @@ namespace RaymarchedPlumeTrails
 
         public static void Remove(Renderer r)
         {
-            if (r == null) return;
+            if (ReferenceEquals(r, null)) return;
             Active.Remove(r);
             Blocks.Remove(r);
             Priority.Remove(r);
@@ -55,8 +55,11 @@ namespace RaymarchedPlumeTrails
     // artefacts are worst close up where the box fills the screen. Quartering the pixels
     // buys roughly four times the steps for the same cost.
     [KSPAddon(KSPAddon.Startup.Flight, false)]
+    [DefaultExecutionOrder(100)]
     public class HalfResSmokeRenderer : MonoBehaviour
     {
+        internal static int TrailDrawFrame { get; private set; } = -1;
+        private Camera compositeCamera;
         // after transparents, so the smoke sits where its Transparent-queue draw used to
         // Where the smoke is laid over the picture. After the transparent queue (the default) it lies on top of everything transparent, clouds
         // included - and cloud layers write no depth, so smoke that is BEHIND a cloud deck is drawn over it. "Before clouds" puts it earlier, so
@@ -78,7 +81,23 @@ namespace RaymarchedPlumeTrails
         private Mesh fullscreenQuad;
         private MaterialPropertyBlock scratchBlock;
         private bool shadowDiagLogged;
-        private readonly List<Renderer> sortedVolumes = new List<Renderer>();
+        private readonly List<VisibleVolume> sortedVolumes = new List<VisibleVolume>();
+        private Camera[] sceneCameraScratch = new Camera[16];
+
+        private struct VisibleVolume
+        {
+            public Renderer renderer;
+            public float distanceSquared;
+            public int priority;
+        }
+
+        private static int CompareVolumes(VisibleVolume a, VisibleVolume b)
+        {
+            int order = a.priority.CompareTo(b.priority);
+            return order != 0 ? order : b.distanceSquared.CompareTo(a.distanceSquared);
+        }
+
+        private static readonly System.Comparison<VisibleVolume> volumeOrder = CompareVolumes;
 
         private float proxScale = 1f, proxWanted = 1f, proxSince;
         private float ProximityScale(Camera cam)
@@ -101,6 +120,7 @@ namespace RaymarchedPlumeTrails
 
         // ---- temporal upscaling ----------------------------------------------------------
         private static readonly int AuxId = Shader.PropertyToID("_RaymarchedPlumeTrailsAux");
+        private static readonly RenderTargetIdentifier[] TemporalTargets = { HalfResId, AuxId };
         private static readonly int DepthTmpId = Shader.PropertyToID("_RaymarchedPlumeTrailsDepth");
 
         private class TemporalState
@@ -255,6 +275,7 @@ namespace RaymarchedPlumeTrails
                 block.SetVector("_CastRect", castRect);
                 block.SetFloat("_ShadowCastStrength", SmokeTuning.ShadowCastStrength);
                 block.SetFloat("_ShadowCastDensity", SmokeTuning.ShadowCastDensity);
+                block.SetFloat("_ShadowCastDistance", SmokeTuning.ShadowCastDistance);
                 block.SetFloat("_ShadowCastFloor", 0f);         // only the sun is taken away: no floor needed, the sky light stays
                 block.SetInt("_ShadowCastSteps", Mathf.Max(4, Mathf.RoundToInt(SmokeTuning.ShadowCastSteps * SmokeQuality.Current.shadowSteps / 16f)));
                 block.SetFloat("_TrMaskMode", 1f);
@@ -325,6 +346,9 @@ namespace RaymarchedPlumeTrails
                 pair.Value.Release();
             }
             buffers.Clear();
+            bufferStage.Clear();
+            compositeCamera = null;
+            TrailDrawFrame = -1;
 
             foreach (KeyValuePair<Camera, CommandBuffer> pair in shadowBuffers)
             {
@@ -335,6 +359,7 @@ namespace RaymarchedPlumeTrails
             if (maskLight != null && maskCb != null) maskLight.RemoveCommandBuffer(LightEvent.AfterScreenspaceMask, maskCb);
             if (maskCb != null) maskCb.Release();
             maskCb = null; maskLight = null;
+            TrailShadowMaps.Release();
 
         }
 
@@ -577,7 +602,12 @@ namespace RaymarchedPlumeTrails
             }
             hooksReleased = false;
             if (!inited && !TryInit()) return;
-            var perfSw = System.Diagnostics.Stopwatch.StartNew();
+            if (!SmokeTuning.DebugLogging)
+            {
+                LateUpdateBody();
+                return;
+            }
+            long perfStart = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 LateUpdateBody();
@@ -588,8 +618,8 @@ namespace RaymarchedPlumeTrails
                 if (renderPerfLogTimer <= 0f)
                 {
                     renderPerfLogTimer = 1f;
-                    double ms = perfSw.Elapsed.TotalMilliseconds;
-                    if (ms >= 0.5 && SmokeTuning.DebugLogging)
+                    double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - perfStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    if (ms >= 0.5)
                     {
                         Debug.Log(string.Format(
                             "[PlumeTrails] render: cpuMs={0:F2} activeVolumes={1} shadowDraws={2} sunMaskDraws={3} (path {4}, sun shadows {5})",
@@ -624,8 +654,20 @@ namespace RaymarchedPlumeTrails
             SmokeQuality.Tick(SmokeRenderRegistry.Active.Count > 0);
             UpdateSunDirection();
 
-            Camera cam = Camera.main;
-            if (cam == null) return;
+            Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : null;
+            if (cam == null || !cam.isActiveAndEnabled) cam = Camera.main;
+            if (compositeCamera != cam)
+            {
+                CommandBuffer previous;
+                if (compositeCamera != null && buffers.TryGetValue(compositeCamera, out previous))
+                    previous.Clear();
+                compositeCamera = cam;
+            }
+            if (cam == null || !cam.isActiveAndEnabled) return;
+            cam.depthTextureMode |= DepthTextureMode.Depth;
+
+            // the shadow maps of the trail, before anything that reads them (the cast shadow, the smoke) is recorded or rendered
+            TrailShadowMaps.Build(cam, toSunWorld);
 
             CommandBuffer cb;
             if (!buffers.TryGetValue(cam, out cb))
@@ -655,9 +697,13 @@ namespace RaymarchedPlumeTrails
             // one - so a shadow pass attached only to Camera.main multiplied a target that
             // never had any ground in it. That is why nothing showed on the ground while
             // the smoke itself rendered fine.
-            Camera[] all = Camera.allCameras;
+            int cameraCapacity = Camera.allCamerasCount;
+            if (sceneCameraScratch.Length < cameraCapacity)
+                sceneCameraScratch = new Camera[Mathf.NextPowerOfTwo(cameraCapacity)];
+            Camera[] all = sceneCameraScratch;
+            int cameraCount = Camera.GetAllCameras(all);
             int matched = 0;
-            for (int c = 0; c < all.Length; c++)
+            for (int c = 0; c < cameraCount; c++)
             {
                 if (all[c] != null && IsSceneCamera(all[c])) { BuildShadowCast(all[c]); matched++; }
             }
@@ -671,13 +717,13 @@ namespace RaymarchedPlumeTrails
             {
                 shadowDiagLogged = true;
                 string names = "";
-                for (int c = 0; c < all.Length; c++)
+                for (int c = 0; c < cameraCount; c++)
                 {
                     if (all[c] != null) names += all[c].name + (IsSceneCamera(all[c]) ? "[MATCH] " : " ");
                 }
                 Debug.Log(string.Format(
                     "[PlumeTrails] castshadow: cameras={0} matched={1} volumes={2} blocks={3} draws={4} strength={5:F2} | all: {6}",
-                    all.Length, matched, SmokeRenderRegistry.Active.Count,
+                    cameraCount, matched, SmokeRenderRegistry.Active.Count,
                     SmokeRenderRegistry.Blocks.Count, lastShadowDraws,
                     SmokeTuning.ShadowCastStrength, names));
             }
@@ -701,7 +747,7 @@ namespace RaymarchedPlumeTrails
 
             // ARGBHalf, not ARGB32: the buffer holds premultiplied colour that gets
             // composited later, and 8 bits per channel bands visibly on smoke gradients
-            bool temporalOn = SmokeTuning.TemporalUpscale && renderScale < 0.999f
+            bool temporalOn = !SmokeTuning.TrailCostDebug && SmokeTuning.TemporalUpscale && renderScale < 0.999f
                 && SystemInfo.supportedRenderTargetCount >= 2;
             TemporalState tst = temporalOn ? GetTemporal(cam) : null;
 
@@ -713,7 +759,7 @@ namespace RaymarchedPlumeTrails
                 // volume pass tests depth by hand and never uses it.
                 cb.GetTemporaryRT(AuxId, w, h, 0, FilterMode.Point, RenderTextureFormat.ARGBFloat);
                 cb.GetTemporaryRT(DepthTmpId, w, h, 24, FilterMode.Point, RenderTextureFormat.Depth);
-                cb.SetRenderTarget(new RenderTargetIdentifier[] { HalfResId, AuxId }, DepthTmpId);
+                cb.SetRenderTarget(TemporalTargets, DepthTmpId);
             }
             else
             {
@@ -735,19 +781,21 @@ namespace RaymarchedPlumeTrails
             // genuinely interpenetrate still cannot be resolved this way. The real answer
             // for those is one shared volume, which is the per-engine sub-chain plan.
             sortedVolumes.Clear();
+            Vector3 eye = cam.transform.position;
             for (int i = 0; i < SmokeRenderRegistry.Active.Count; i++)
             {
-                if (SmokeRenderRegistry.Active[i] != null) sortedVolumes.Add(SmokeRenderRegistry.Active[i]);
+                Renderer renderer = SmokeRenderRegistry.Active[i];
+                if (renderer == null) continue;
+                int priority;
+                SmokeRenderRegistry.Priority.TryGetValue(renderer, out priority);
+                sortedVolumes.Add(new VisibleVolume
+                {
+                    renderer = renderer,
+                    priority = priority,
+                    distanceSquared = (renderer.bounds.center - eye).sqrMagnitude
+                });
             }
-            Vector3 eye = cam.transform.position;
-            sortedVolumes.Sort((a, b) =>
-            {
-                int pa, pb;
-                SmokeRenderRegistry.Priority.TryGetValue(a, out pa);
-                SmokeRenderRegistry.Priority.TryGetValue(b, out pb);
-                if (pa != pb) return pa.CompareTo(pb);
-                return (b.bounds.center - eye).sqrMagnitude.CompareTo((a.bounds.center - eye).sqrMagnitude);
-            });
+            if (sortedVolumes.Count > 1) sortedVolumes.Sort(volumeOrder);
 
             // "Laguje mimo ze rakieta jest 4km od dymu" - this pass costs PIXELS, not
             // vessel-to-camera distance, so the number that actually predicts its cost is
@@ -757,13 +805,13 @@ namespace RaymarchedPlumeTrails
             // screen just as expensively as a near one - logging both numbers together is
             // what tells those two apart instead of guessing from "it's far, why is it
             // slow".
-            if (Time.time - lastResLogTime > 1f && sortedVolumes.Count > 0)
+            if (SmokeTuning.DebugLogging && Time.time - lastResLogTime > 1f && sortedVolumes.Count > 0)
             {
                 lastResLogTime = Time.time;
                 float nearestDist = float.MaxValue;
                 for (int i = 0; i < sortedVolumes.Count; i++)
                 {
-                    float d = Vector3.Distance(eye, sortedVolumes[i].bounds.center);
+                    float d = Mathf.Sqrt(sortedVolumes[i].distanceSquared);
                     if (d < nearestDist) nearestDist = d;
                 }
                 Debug.Log(string.Format(
@@ -775,13 +823,14 @@ namespace RaymarchedPlumeTrails
 
             for (int i = 0; i < sortedVolumes.Count; i++)
             {
-                Renderer r = sortedVolumes[i];
+                Renderer r = sortedVolumes[i].renderer;
                 // DrawRenderer picks up the renderer's MaterialPropertyBlock, which is
                 // where all the per-volume data (spine points, box, LOD) lives.
                 // Pass 0 explicitly: without a pass index this draws EVERY pass in the
                 // shader, which since the shadow-cast pass was added would also blend a
                 // multiply of it over the smoke buffer.
                 cb.DrawRenderer(r, r.sharedMaterial, 0, 0);
+                if (CapsuleTrail.IsTrailRenderer(r)) TrailDrawFrame = Time.frameCount;
             }
 
             if (temporalOn)

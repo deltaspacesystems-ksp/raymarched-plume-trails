@@ -1,0 +1,25 @@
+Raymarched Plume Trails - TEST build (0.1.4 work in progress)
+- Launch pad: smoke now flows along the pad surface (trench, deflector, walls) - "Surface mode" in Effects > Pad fluid. The GPU pad cloud is still there but OFF by default (experimental).
+- Trails: no more leaning sideways, no streaks dragged behind separated boosters.
+- Engine light: the flame lights the smoke as a column, a second light where the jet hits the pad, flash at ignition.
+- Explosions: mushroom clouds for big tank blasts; the fuel sets the colour (hydrogen / methane: white smoke and long fire, kerosene / solids: dark soot). Test buttons in Effects > Explosions.
+- Jellyfish (altitude bloom) is OFF by default. Plume deflection off the pad needs Physical plumes ON.
+Known: the launch pad cloud is still being tuned; please send screenshots and KSP.log if something looks wrong.
+- No smoke above the atmosphere: the fade follows the real atmosphere of the body, parcels above it are removed and nothing is spawned there (the trail stayed in space with the jellyfish alpha floor).
+- Pad smoke: the isolated blobs of the wall jet are no longer joined by the 1-2-1 smoothing of the spine (a break of radius 0 stays a break), the thinning keeps breaks, the stride of the blobs does not flip every frame.
+- Performance close to the smoke: fewer march steps (down to 55%) and a smaller buffer (x0.85 / x0.70) when the camera is near or inside the volume.
+- Pad smoke: wall-jet parcels are chained per ray as trails (by age) and linked when close; wall spread 1.7x (steam-like).
+- Pad smoke is drawn as streamlines traced over the pad height map from the point where the jet lands (no simulated wall-jet parcels): continuous streams, confined by trench width, expanding like steam outside.
+- Long rays ALONG a trail no longer run out of march budget (steps grow in the second half of the budget): the far part of the trail no longer disappears when looking down the trail.
+- Pad streams turn along walls instead of climbing them; no orange deflector glow; the pad cloud lingers (90 s) and keeps growing after liftoff; stronger engine/impact light.
+- Pad flow is traced with bouncing rays (200 m) off the pad height map; STREAMS debug line.
+- Explosions: GPU fluid blasts (a fireball that expands, rises and rolls up by itself; mushroom clouds come out of the flow), slowed to x0.55 by default, blob model kept as a switch; the blob model has billow lobes and a rag-edged silhouette; mushroom off by default.
+- Physical plumes: a long smooth streak at altitude (PlumeStreak), exposure default 2.5; diamonds more numerous and brighter.
+- Pad streams no longer starve the trail of spine points (the trail came and went after liftoff); SRB plume without regular pearls.
+- Fluid explosions share a grid when they are close (up to 8 blasts, 4 grids): the flows push and merge.
+- Fluid explosions: shock waves (the push of the air, a ring of vapour, dust thrown up on the ground).
+- Pad geometry in 3D (layered depth peeling + signed distance field): the smoke streams run through the flame trench under the launch mount.
+- Explosions: physical air blast (Kinney-Graham overpressure, shock speed from the local speed of sound, arrival time of the front), shock front that bends the light, the bang (level and delay from the physics), camera shake, dust lifted by the front (carried by the wind), burning fragments with trails, blasts in a vacuum (free expansion of the gas, only with an oxidiser aboard; the same fluid solver on an expanding grid).
+- Pad smoke: the flow now follows the real geometry of the pad (the triangles of the meshes are voxelised, vertical walls included), and the stream is a physical tube (entrainment, wall friction, momentum, the water of the deluge with evaporation and condensation, buoyancy); billows, rising cloud, mist that thins out; smoke from every nozzle (hydrolox too on the pad); trail keeps its points when the rocket leaves the pad.
+- Plume bends by the motion of the gas (curls into the track of a turning rocket); the colour of the sun is computed from the position of the smoke; "Enable smoke" now turns every effect off.
+- Explosions: the fireball is an irregular body (a main ball and lumps), hotter core, burns longer; the cloud casts a shadow on the scene; debris and the vacuum cloud no longer fly off with the rotation of the ground; louder bang.

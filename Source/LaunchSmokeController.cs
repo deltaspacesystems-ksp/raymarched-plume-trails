@@ -6,7 +6,7 @@ namespace RaymarchedPlumeTrails
     // The emitter of the volumetric trail. One tracked group per engine cluster; every physics tick each running group says where its smoke starts, how wide and
     // how dense it is, and the trail (CapsuleTrail) lays the nodes. Also reports the heat haze and the scene light of the flame.
     // (The pre-1.0 puff renderer that used to live here is in old/legacy_renderer.)
-    public class LaunchSmokeController : VesselModule
+    public partial class LaunchSmokeController : VesselModule
     {
         public float clusterDistanceThreshold = 3.5f;
         public float spawnMaxAltitude = 120000f;
@@ -15,7 +15,10 @@ namespace RaymarchedPlumeTrails
         private class TrackedGroup
         {
             public int id;
+            public readonly Dictionary<int, int> nozzleKeys = new Dictionary<int, int>();
+            public float throttle;
             public HashSet<uint> partIds;
+            public readonly List<EngineSample> samples = new List<EngineSample>();
             public float smoothFactor;      // nozzle-size factor, smoothed
             public float smoothFlame;       // flame length reported by Waterfall, smoothed (m)
             public float smoothFlameW;      // flame width reported by Waterfall, smoothed (m)
@@ -27,18 +30,39 @@ namespace RaymarchedPlumeTrails
 
         // Thrust transforms carry SAS's constant gimbal corrections. The spawn point sits metres along that vector, so a tiny angle becomes a metre of lateral swing:
         // damping the direction filters the wobble while still tracking a gravity turn.
-        private const float SpawnForwardSmoothRate = 1.2f;
+        private const float SpawnForwardSmoothRate = 16f;
 
+        private readonly List<EngineSample> liveSampleBuffer = new List<EngineSample>();
+        private readonly TrailMergeGroups trailMerges = new TrailMergeGroups();
+        private readonly List<EngineSample> trailCandidates = new List<EngineSample>();
+        private readonly HashSet<uint> lightPartScratch = new HashSet<uint>();
         private readonly List<TrackedGroup> trackedGroups = new List<TrackedGroup>();
         private int nextGroupId;
         private int lastPartCount = -1;
         private bool hiddenWhenOff;
         private float debugLogTimer;
+        private bool wasFiring;
+        private int ignitionSamples;
         // a line in the log every few seconds while engines fire, so a report from a player says what the emitter did (not only that the shader ran)
         private float emitLogTimer;
         private int trailsPushed, trailsSkippedByType, groupsEmitting;
 
-        private int EmitterKey(TrackedGroup g) { return g.id + 1000 * vessel.GetInstanceID(); }
+        private static int nextTrailKey = 1;
+        private void EndGroup(TrackedGroup g)
+        {
+            foreach (int key in g.nozzleKeys.Values) CapsuleTrail.Instance.EndChain(key, "the engine group is gone");
+        }
+
+        private void LogIgnition(int firingNozzles)
+        {
+            bool firing = firingNozzles > 0;
+            if (firing && !wasFiring) ignitionSamples = 8;
+            wasFiring = firing;
+            if (ignitionSamples <= 0) return;
+            ignitionSamples--;
+            Debug.Log(string.Format("[PlumeTrails] ignition tick {0}/8 sim={1:F3}s altitude={2:F3}m vertical={3:F3}m/s surface={4:F3}m/s nozzles={5}",
+                8 - ignitionSamples, Time.fixedTime, vessel.altitude, vessel.verticalSpeed, vessel.srfSpeed, firingNozzles));
+        }
 
         private float SizeMultiplierForSpeed(float speed)
         {
@@ -134,7 +158,7 @@ namespace RaymarchedPlumeTrails
                         if (xm.magnitude < jetLength) lo = mid; else hi = mid;
                     }
                     Vector3 xs = uHat * hi - vel * k * (hi + 0.05f * hi * hi / r0) / airSpeed;
-                    if (xs.sqrMagnitude > 1e-6f) jetDir = xs.normalized;
+                    if (xs.sqrMagnitude > 1e-6f) jetDir = Vector3.Slerp(jetDir, xs.normalized, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 15f, speed)));
                 }
             }
         }
@@ -148,12 +172,18 @@ namespace RaymarchedPlumeTrails
             Vector3 chord = emission - nozzle;
             float len = chord.magnitude;
             Vector3 vel = v.srf_velocity;
-            Vector3 wake = vel.magnitude > 3f ? -vel.normalized : exhaustDir;
-            Vector3 m0 = exhaustDir * len, m1 = wake * len;
-            for (int i = 0; i < n; i++)
+            float speed = vel.magnitude;
+            Vector3 wake = speed > 0.01f ? Vector3.Slerp(exhaustDir, -vel / speed, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, 20f, speed))) : exhaustDir;
+            // The first capsule follows the current gimbal axis exactly.
+            Vector3 basePoint = nozzle + exhaustDir * Mathf.Min(len * 0.18f, 3f);
+            pts.Add(nozzle);
+            Vector3 remainder = emission - basePoint;
+            float remainingLength = remainder.magnitude;
+            Vector3 m0 = exhaustDir * remainingLength, m1 = wake * remainingLength;
+            for (int i = 0; i < n - 1; i++)
             {
-                float t = i / (float)(n - 1), t2 = t * t, t3 = t2 * t;
-                pts.Add((2f * t3 - 3f * t2 + 1f) * nozzle + (t3 - 2f * t2 + t) * m0 + (-2f * t3 + 3f * t2) * emission + (t3 - t2) * m1);
+                float t = i / (float)(n - 2), t2 = t * t, t3 = t2 * t;
+                pts.Add(basePoint + (t3 - 2f * t2 + t) * m0 + (-2f * t3 + 3f * t2) * remainder + (t3 - t2) * m1);
             }
         }
         private readonly List<Vector3> jetPts = new List<Vector3>();
@@ -227,22 +257,42 @@ namespace RaymarchedPlumeTrails
                 if (debugLogTimer <= 0f) { logThisFrame = true; debugLogTimer = 1f; }
             }
 
-            List<EngineSample> liveSamples = canSpawn ? EngineClusterUtils.GatherEngineSamples(vessel, false) : new List<EngineSample>();
+            liveSampleBuffer.Clear();
+            List<EngineSample> liveSamples = canSpawn ? EngineClusterUtils.GatherEngineSamples(vessel, false, liveSampleBuffer) : liveSampleBuffer;
+            if (SmokeTuning.DebugLogging && vessel == FlightGlobals.ActiveVessel)
+                LogIgnition(liveSamples.Count);
             float sizeMultiplier = SizeMultiplierForSpeed((float)vessel.srfSpeed);
             if (logThisFrame)
                 Debug.Log(string.Format("[PlumeTrails] vessel={0} alt={1:F0} speed={2:F0} sizeMult={3:F2} canSpawn={4} engines={5} groups={6}",
                     vessel.vesselName, vessel.altitude, vessel.srfSpeed, sizeMultiplier, canSpawn, liveSamples.Count, trackedGroups.Count));
 
+            trailCandidates.Clear();
             foreach (TrackedGroup g in trackedGroups)
             {
-                if (!canSpawn) { g.smoothedJetOffset = null; continue; }
-                List<EngineSample> groupSamples = EngineClusterUtils.FilterSamplesByPartIds(liveSamples, g.partIds);
-                if (groupSamples.Count == 0) { g.smoothedJetOffset = null; continue; }
-                float aggThrottle = EngineClusterUtils.ComputeMaxThrottle(groupSamples);
-                if (aggThrottle < minThrottle) { g.smoothedJetOffset = null; continue; }      // the chain closes by itself half a second later
-                groupsEmitting++;
-                EmitGroup(g, groupSamples, aggThrottle, sizeMultiplier);
+                g.throttle = 0f;
+                if (canSpawn)
+                {
+                    EngineClusterUtils.FilterSamplesByPartIds(liveSamples, g.partIds, g.samples);
+                    g.throttle = EngineClusterUtils.ComputeMaxThrottle(g.samples);
+                }
+                if (!canSpawn || g.samples.Count == 0 || g.throttle < minThrottle)
+                {
+                    g.smoothedJetOffset = null;
+                    continue;
+                }
+                if (SmokeTuning.NewTrail) trailCandidates.AddRange(g.samples);
             }
+
+            // Smoke grouping is spatial and can span separate haze/light groups.
+            trailMerges.Update(trailCandidates, CapsuleTrail.Instance, ref nextTrailKey);
+            foreach (TrackedGroup g in trackedGroups)
+            {
+                if (!canSpawn || g.samples.Count == 0 || g.throttle < minThrottle) continue;
+                groupsEmitting++;
+                EmitGroup(g, g.samples, g.throttle, sizeMultiplier);
+            }
+            trailMerges.Emit(CapsuleTrail.Instance, vessel.mainBody);
+            if (canSpawn && SmokeTuning.NewTrail) EmitTailOff();
 
             emitLogTimer -= dt0;
             if (emitLogTimer <= 0f && liveSamples.Count > 0)
@@ -256,7 +306,7 @@ namespace RaymarchedPlumeTrails
             }
 
             for (int i = trackedGroups.Count - 1; i >= 0; i--)
-                if (trackedGroups[i].partIds.Count == 0) { CapsuleTrail.Instance.EndChain(EmitterKey(trackedGroups[i])); trackedGroups.RemoveAt(i); }
+                if (trackedGroups[i].partIds.Count == 0) { EndGroup(trackedGroups[i]); trackedGroups.RemoveAt(i); }
         }
 
         private void EmitGroup(TrackedGroup g, List<EngineSample> groupSamples, float aggThrottle, float sizeMultiplier)
@@ -273,7 +323,7 @@ namespace RaymarchedPlumeTrails
 
             Vector3 rawForward = EngineClusterUtils.ComputeAverageForward(groupSamples);
             Vector3 avgForward = g.smoothedForward.HasValue
-                ? Vector3.Slerp(g.smoothedForward.Value, rawForward, Mathf.Clamp01(dt * SpawnForwardSmoothRate))
+                ? Vector3.Slerp(g.smoothedForward.Value, rawForward, 1f - Mathf.Exp(-dt * SpawnForwardSmoothRate))
                 : rawForward;
             g.smoothedForward = avgForward;
 
@@ -282,7 +332,7 @@ namespace RaymarchedPlumeTrails
             Vector3 rawDir; float rawLen, jetAirSpeed;
             SolidJet(vessel, groupSamples, avgForward, out rawDir, out rawLen, out jetAirSpeed);
             Vector3 target = rawDir * rawLen;
-            float alpha = 1f - Mathf.Exp(-dt / Mathf.Max(SmokeTuning.SrbTurnSmoothing, 0.01f));
+            float alpha = 1f - Mathf.Exp(-dt / Mathf.Clamp(SmokeTuning.SrbTurnSmoothing, 0.01f, 0.12f));
             g.smoothedJetOffset = g.smoothedJetOffset.HasValue ? Vector3.Lerp(g.smoothedJetOffset.Value, target, alpha) : target;
             Vector3 smoothed = g.smoothedJetOffset.Value;
             float standoff = Mathf.Max(smoothed.magnitude, MinJetLength);
@@ -299,15 +349,19 @@ namespace RaymarchedPlumeTrails
             float flameHandoff = g.smoothFlame * SmokeTuning.WaterfallHandoff;
             if (flameHandoff > standoff) standoff = flameHandoff;
 
-            // The smoke cannot start BELOW the surface the exhaust hits (the flame of a big rocket ends in the trench): it is released where the jet meets the ground.
-            bool surfaceClamped = false;
-            float surfDist = -1f;
-            if (SmokeTuning.WaterfallIntegration)
+            // Ground contact controls the impact light. The trail is released upstream
+            // of that contact, so the emission point climbs with the nozzle from liftoff.
+            float surfDist = SurfaceProbe.Along(centroid, offsetDir, standoff * 2.3f + 25f);
+            bool surfaceClamped = surfDist > 0f && surfDist - 1f < standoff;
+            float desiredStandoff = standoff;
+            if (surfDist > 0f)
             {
-                float surf = SurfaceProbe.Along(centroid, offsetDir, 500f);
-                if (surf > 0f) surfDist = surf;
-                if (surf > 0f && surf - 1f < standoff) { standoff = Mathf.Max(surf - 1f, 3f); surfaceClamped = true; }
+                float clearanceLimit = surfDist * 0.5f;
+                float blendWidth = Mathf.Max(desiredStandoff * 0.15f, 0.1f);
+                float blend = Mathf.Clamp01(1f - Mathf.Abs(clearanceLimit - desiredStandoff) / blendWidth);
+                standoff = Mathf.Min(clearanceLimit, desiredStandoff) - 0.25f * blendWidth * blend * blend;
             }
+            bool trailNearSurface = standoff < desiredStandoff;
             Vector3 spawnPos = centroid + offsetDir * standoff;
 
             // The nozzle-size factor follows the engines that are firing right now, so it jumps whenever one stops or a booster burns out; it is eased so the tip does not pop.
@@ -358,7 +412,10 @@ namespace RaymarchedPlumeTrails
             }
 
             if (!SmokeTuning.NewTrail) return;
-            EmitTrail(g, groupSamples, aggThrottle, emitDensity, currentRadius, sizeFactor, centroid, avgForward, spawnPos, flameRgb, surfaceClamped);
+            float groundEase = surfDist > 0f
+                ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((surfDist - desiredStandoff - 1f) / 15f))
+                : 1f;
+            EmitTrail(g, groupSamples, aggThrottle, emitDensity, currentRadius, sizeFactor, centroid, avgForward, spawnPos, flameRgb, trailNearSurface, groundEase);
         }
 
         // The scene light of the flame: with Waterfall it follows Waterfall's own flame light (read, not guessed from the thrust), without it a physical estimate;
@@ -382,7 +439,7 @@ namespace RaymarchedPlumeTrails
             float lightPower = Mathf.Clamp(lumW / (4f * Mathf.PI * 100f) / 1.1e4f, 0f, 10f) * airDim;
             if (SmokeTuning.WaterfallLight && SmokeTuning.EngineLights && WaterfallBridge.Available)
             {
-                Color wc = Color.black; float wi = 0f, wr = 0f; int wn = 0; HashSet<uint> seen = new HashSet<uint>();
+                Color wc = Color.black; float wi = 0f, wr = 0f; int wn = 0; HashSet<uint> seen = lightPartScratch; seen.Clear();
                 for (int li = 0; li < groupSamples.Count; li++)
                 {
                     uint pid = groupSamples[li].partId;
@@ -410,60 +467,81 @@ namespace RaymarchedPlumeTrails
             }
         }
 
-        // The trail: by engine type a solid motor leaves the full trail, the others what the type table says (thrust-weighted over the group); engines far apart (side
-        // boosters) each leave their own trail from their own nozzle, not one from the middle of the rocket.
         private void EmitTrail(TrackedGroup g, List<EngineSample> groupSamples, float aggThrottle, float emitDensity, float currentRadius, float sizeFactor,
-                               Vector3 centroid, Vector3 avgForward, Vector3 spawnPos, Color flameRgb, bool surfaceClamped)
+                               Vector3 centroid, Vector3 avgForward, Vector3 spawnPos, Color flameRgb, bool trailNearSurface, float groundEase)
         {
-            int emitterKey = EmitterKey(g);
-            float trailDens = 0f, trailSize = 0f, trailW = 0f;
-            for (int ki = 0; ki < groupSamples.Count; ki++)
-            {
-                float kw = Mathf.Max(groupSamples[ki].thrustKN, 0.01f);
-                trailDens += kw * SmokeTuning.TrailDensity(groupSamples[ki].kind);
-                trailSize += kw * SmokeTuning.TrailSize(groupSamples[ki].kind);
-                trailW += kw;
-            }
-            if (trailW > 0f) { trailDens /= trailW; trailSize /= trailW; } else { trailDens = 1f; trailSize = 1f; }
-            if (trailDens < 0.02f) { CapsuleTrail.Instance.EndChain(emitterKey); trailsSkippedByType++; return; }
-            trailsPushed++;
-            float capR = Mathf.Max(currentRadius * trailSize, 0.5f), capD = Mathf.Clamp(emitDensity, 0.9f, 1.5f) * trailDens;
-            float glowK = Mathf.Clamp01(aggThrottle) * Mathf.Lerp(0.4f, 1f, Mathf.Clamp01((float)vessel.atmDensity * 3f));
-            bool root = SmokeTuning.NewTrailRoot && !surfaceClamped;      // no tube from the nozzle down to the pad
+            if (groupSamples.Count == 0) return;
 
-            float spread = 0f;
-            for (int si = 0; si < groupSamples.Count; si++) spread = Mathf.Max(spread, Vector3.Distance(groupSamples[si].position, centroid));
-            if (groupSamples.Count > 1 && spread > 0.8f && groupSamples.Count < 16)
+            float glowK = Mathf.Clamp01(aggThrottle) * Mathf.Lerp(0.4f, 1f, Mathf.Clamp01((float)vessel.atmDensity * 3f));
+            bool root = SmokeTuning.NewTrailRoot;
+
+            float inverseNozzleScale = 1f / Mathf.Sqrt(groupSamples.Count);
+            float capBase = Mathf.Max(currentRadius * inverseNozzleScale, 0.5f);
+            float nozR1 = Mathf.Max(sizeFactor * SmokeTuning.NozzleReferenceDiameter * 0.5f * inverseNozzleScale, 0.3f);
+            float baseD = Mathf.Clamp(emitDensity, 0.9f, 1.5f);
+            Vector3 airVelocity = vessel.srf_velocity;
+            float speed = airVelocity.magnitude;
+            // Ramp up ejection after liftoff. At low speed a full-strength kick
+            // can move adjacent samples past one another as the pad fade changes.
+            float takeoffEase = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 25f, speed));
+            float push = Mathf.Max(SmokeTuning.NewTrailJetPush, 0f) * Mathf.Lerp(0.25f, 1f, takeoffEase) * groundEase;
+            CapsuleTrail trail = CapsuleTrail.Instance;
+            for (int si = 0; si < groupSamples.Count; si++)
             {
-                float capBase = Mathf.Max(currentRadius / Mathf.Sqrt(groupSamples.Count), 0.5f);
-                float nozR1 = Mathf.Max(sizeFactor * SmokeTuning.NozzleReferenceDiameter * 0.5f / Mathf.Sqrt(groupSamples.Count), 0.3f);
-                float baseD = Mathf.Clamp(emitDensity, 0.9f, 1.5f);
-                for (int si = 0; si < groupSamples.Count; si++)
+                EngineSample nozzle = groupSamples[si];
+                int nozzleKey;
+                float density = SmokeTuning.TrailDensity(nozzle.kind);
+                if (density < 0.02f)
                 {
-                    int key1 = emitterKey + (si + 1) * 100003;
-                    // each engine by ITS type: a liquid core between two boosters leaves no trail when only solids do
-                    float dens1 = SmokeTuning.TrailDensity(groupSamples[si].kind);
-                    if (dens1 < 0.02f) { CapsuleTrail.Instance.EndChain(key1); trailsSkippedByType++; continue; }
-                    trailsPushed++;
-                    float capR1 = Mathf.Max(capBase * SmokeTuning.TrailSize(groupSamples[si].kind), 0.5f), capD1 = baseD * dens1;
-                    Vector3 off = groupSamples[si].position - centroid;
-                    // the start radius of a trail from one nozzle is its own, not the 5 m minimum of the group trail: boosters a few metres apart would overlap into one
-                    // column from the first metre (the trails still merge as they widen, like the real plumes)
-                    CapsuleTrail.Instance.Push(key1, vessel.mainBody, spawnPos + off, capR1, capD1, false, Mathf.Max(capR1 * 1.6f, 1.2f));
-                    if (root) JetCurve(vessel, avgForward, centroid + off, spawnPos + off, CapsuleTrail.HeadPoints, jetPts);
-                    else { jetPts.Clear(); jetPts.Add(spawnPos + off); }
-                    CapsuleTrail.Instance.SetHead(key1, jetPts, nozR1, capR1, capD1, flameRgb * glowK);
+                    if (g.nozzleKeys.TryGetValue(nozzle.nozzleId, out nozzleKey))
+                        trail.EndChain(nozzleKey, "no smoke for this propellant");
+                    trailsSkippedByType++;
+                    continue;
                 }
-                CapsuleTrail.Instance.EndChain(emitterKey);
-                return;
+                if (!g.nozzleKeys.TryGetValue(nozzle.nozzleId, out nozzleKey))
+                {
+                    nozzleKey = nextTrailKey++;
+                    g.nozzleKeys.Add(nozzle.nozzleId, nozzleKey);
+                }
+                trailsPushed++;
+                float capR1 = Mathf.Max(capBase * SmokeTuning.TrailSize(nozzle.kind), 0.5f), capD1 = baseD * density;
+                if (nozzle.kind == PlumeKind.Solid)
+                    RememberSolidNozzle(nozzle, nozzleKey, capR1, nozR1, Mathf.Max(capR1 * 1.6f, 1.2f), capD1, flameRgb * glowK);
+                Vector3 off = nozzle.position - centroid;
+                // Each root leaves along its own current nozzle axis, including gimbal motion.
+                Vector3 nozzleForward = nozzle.forward.normalized;
+                float isp = nozzle.isp;
+                float exhaustSpeed = isp > 1f ? isp * 9.80665f : 2500f;
+                Vector3 nozzleSpawn = centroid + off + Quaternion.FromToRotation(avgForward, nozzleForward) * (spawnPos - centroid);
+                if (trailNearSurface) nozzleSpawn = spawnPos + off;
+                // the start radius of a trail from one nozzle is its own, not the 5 m minimum of the group trail: boosters a few metres apart would overlap into one
+                // column from the first metre (the trails still merge as they widen, like the real plumes)
+                float startRadius = Mathf.Max(capR1 * 1.6f, 1.2f);
+                // THE JET of this nozzle, taken on where the smoke starts (the end of the flame): it moves through the air with the exhaust speed added to the speed of the rocket
+                CapsuleTrail.TrailMotion motion = JetMotion(airVelocity, nozzleForward, exhaustSpeed, nozzle.nozzleDiameter * 0.5f, Vector3.Distance(nozzle.position, nozzleSpawn), push);
+                bool merge = trailMerges.AddSample(nozzle.nozzleId, nozzle.kind, nozzleSpawn, ref motion, capD1, startRadius);
+                bool flameOn = g.smoothFlame > 0.5f;
+                trail.Push(nozzleKey, vessel.mainBody, nozzleSpawn, capR1, capD1, false, startRadius, motion, nozzle.kind,
+                    merge ? CapsuleTrail.TrailPhase.Nozzle : CapsuleTrail.TrailPhase.Independent);
+                if (root) JetCurve(vessel, nozzleForward, centroid + off, nozzleSpawn, CapsuleTrail.HeadPoints, jetPts);
+                else { jetPts.Clear(); jetPts.Add(nozzleSpawn); }
+                if (trail.TrySetHead(nozzleKey, jetPts, nozR1, capR1, capD1, flameRgb * glowK, startRadius, flameOn))
+                    StockSmokeHider.ReportReplacement(nozzle.partId);
             }
-            CapsuleTrail.Instance.Push(emitterKey, vessel.mainBody, spawnPos, capR, capD, false);
-            // the root: the jet from the nozzle to the emission point, bent by the motion of the rocket (see JetCurve), as wide as the nozzle at the start; the hot exhaust in
-            // it glows in the colour of the flame
-            float nozR = Mathf.Max(sizeFactor * SmokeTuning.NozzleReferenceDiameter * 0.5f, 0.3f);
-            if (root) JetCurve(vessel, avgForward, centroid, spawnPos, CapsuleTrail.HeadPoints, jetPts);
-            else { jetPts.Clear(); jetPts.Add(spawnPos); }
-            CapsuleTrail.Instance.SetHead(emitterKey, jetPts, nozR, capR, capD, flameRgb * glowK);
+
+        }
+
+        // the release of the smoke by a nozzle: a rocket faster than its own exhaust throws nothing backwards
+        private static CapsuleTrail.TrailMotion JetMotion(Vector3 airVelocity, Vector3 nozzleForward, float exhaustSpeed, float nozzleRadius, float startDistance, float push)
+        {
+            Vector3 release = airVelocity + nozzleForward * exhaustSpeed;
+            bool backwards = Vector3.Dot(release, nozzleForward) > 0f;
+            CapsuleTrail.TrailMotion motion;
+            motion.direction = backwards ? release.normalized : nozzleForward;
+            motion.jet = TrailJet.Make(Mathf.Clamp(nozzleRadius, 0.2f, 8f), backwards ? release.magnitude : 0f, startDistance);
+            motion.push = backwards ? push : 0f;
+            motion.window = motion.enclose = 0f;
+            return motion;
         }
 
         private void RecomputeGroups()

@@ -25,6 +25,27 @@ namespace RaymarchedPlumeTrails
         private static readonly Dictionary<int, Entry> entries = new Dictionary<int, Entry>();
         private static readonly List<int> dead = new List<int>();
 
+        public const int SmokeLamps = 4;
+        private static readonly float[] lampScore = new float[SmokeLamps];
+
+        // The lamps as the smoke sees them: the brightest few, in the trail's frame (body-fixed, from the anchor). at.w = range, colour = colour * intensity.
+        public static void FillSmokeLamps(Vector4[] at, Vector4[] colour, QuaternionD worldToBody, Vector3d bodyPosition, Vector3d anchor, float gain)
+        {
+            for (int i = 0; i < SmokeLamps; i++) { at[i] = colour[i] = Vector4.zero; lampScore[i] = 0f; }
+            foreach (Entry e in entries.Values)
+            {
+                if (e.light == null || !e.light.enabled) continue;
+                float score = e.light.intensity * e.light.range;
+                int weakest = 0;
+                for (int i = 1; i < SmokeLamps; i++) if (lampScore[i] < lampScore[weakest]) weakest = i;
+                if (score <= lampScore[weakest]) continue;
+                lampScore[weakest] = score;
+                Vector3 p = (Vector3)(worldToBody * ((Vector3d)e.light.transform.position - bodyPosition) - anchor);
+                at[weakest] = new Vector4(p.x, p.y, p.z, e.light.range);
+                colour[weakest] = (Vector4)(e.light.color * (e.light.intensity * gain));
+            }
+        }
+
         public static void Report(int key, Vector3 pos, Color color, float range, float intensity)
         {
             if (!SmokeTuning.EngineLights || !ModSettings.Enabled) return;
