@@ -93,12 +93,16 @@ def build():
 
     # side by side, for the top of the README and the social preview (GitHub shows 1280 x 640)
     left = 505
-    body = (f'<g transform="translate(262 320) scale(0.55)">{mark()}</g>'
-            f'<g transform="translate({left} 240) scale(0.29)">{small}</g>'
-            f'<g transform="translate({left} 375) scale({690 / big_w:.4f})">{big}</g>'
-            f'<text x="{left + 4}" y="450" font-family="Segoe UI, Arial, sans-serif" font-size="30" fill="#5b6070">Volumetric rocket smoke for KSP</text>'
-            + signature(left + 6, 540, 0.15)[0])
+    name = (f'<g transform="translate(0 240) scale(0.29)">{small}</g>'
+            f'<g transform="translate(0 375) scale({690 / big_w:.4f})">{big}</g>'
+            f'<text x="4" y="450" font-family="Segoe UI, Arial, sans-serif" font-size="30" fill="#5b6070">Volumetric rocket smoke for KSP</text>'
+            + signature(6, 540, 0.15)[0])
+    body = f'<g transform="translate(262 320) scale(0.55)">{mark()}</g><g transform="translate({left} 0)">{name}</g>'
     out["rpt_banner"] = (1280, 640, svg(1280, 640, body, CREAM))
+
+    # SpaceDock header: 400 high, cropped from the right on narrow screens, so everything sits on the left
+    body = f'<g transform="translate(230 200) scale(0.45)">{mark()}</g><g transform="translate(450 -75) scale(0.78)">{name}</g>'
+    out["rpt_header"] = (1920, 400, svg(1920, 400, body, CREAM))
     return out
 
 
