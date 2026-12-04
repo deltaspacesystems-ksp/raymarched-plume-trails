@@ -1,56 +1,74 @@
-# Raymarched Plume Trails mod for KSP!
+# Raymarched Plume Trails
+
 ![Raymarched Plume Trails](Icons/banner_1280x640.png)
 
 [![SpaceDock](https://img.shields.io/badge/SpaceDock-download-2f6f9f)](https://spacedock.info/mod/4618)
 [![KSP 1.12.5](https://img.shields.io/badge/KSP-1.12.5-2f6f9f)](https://www.kerbalspaceprogram.com/)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2)](https://discord.gg/mrWnhRyV3u)
 
-Volumetric exhaust plume smoke for rockets, uses Henyey-Greenstein phase scattering for realistic shadowed look, it's fully raymarched too
-# Features
- - It's raymarched (not particles!): every trail is a chain of capsules marched by the GPU, lit by the sun and the sky with Henyey-Greenstein phase scattering and multiple scattering (soft bright core, darker edge)
- - **Every solid booster leaves its own trail** from its own nozzle; they widen and merge into one column like the real thing. By default only solid boosters smoke (switch it off in the window to give every engine a trail)
- - The smoke starts where the engine flame ends and grows out of it; it widens, drifts and thins out with altitude (the trail ends at 25 km by default, adjustable)
- - Lit by the colour of the sun and the sky (Scatterer) and by the clouds of EVE; casts a shadow on the ground
- - Cleared on Revert Flight and when you leave to the space centre; a burnt-out booster that is staged away stops smoking
- - Waterfall and Avalanche Plumes integration: the smoke continues from the end of the Waterfall flame, motors that Avalanche gives a SolidSmoke effect count as solid, and Avalanche's own particle smoke is hidden under the trail
- - Optional physical plumes (shock diamonds, afterburning) that take their size, expansion and colours from the Waterfall flame of the engine (off by default, experimental)
- - Heat haze over the nozzle and a scene light of the flame that follows Waterfall's own flame light
- - In game config editor (Simple and Advanced view)
- - Quality selector with auto adjusting to the frame rate, optional temporal upscaling on lower quality presets
- - Right now it works best with Avalanche plumes (peak plume mod btw)
-# Windows only (linux and mac shaders coming soon)
-# Installation
-Download the zip and extract it. Open your KSP install folder. Copy the GameData folder from the extracted zip into your KSP GameData folder, so you end up with GameData/RaymarchedPlumeTrails inside your existing GameData. If you already have an older VolumetricContrails folder from a previous version, delete that one first, don't just drop the new one next to it.
+Volumetric rocket smoke for KSP. Not particles: every trail is raymarched on the GPU and lit by the sun and the sky, so it has a soft bright core and a darker edge.
 
-Nothing is required except KSP 1.12.x. Recommended but optional: Waterfall and Avalanche for the flame/ignition effects, SmokeScreen since Avalanche depends on it, Scatterer and EVE for the sky and cloud lighting, ModuleManager (get it from CKAN or SpaceDock, not bundled) for the mods above. Windows only for now. Launch KSP, the smoke trail settings are in the in-game mod UI, toolbar icon should show up in flight.
+**Windows only** for now (Linux and macOS shaders coming later).
 
-# Reporting a bug
-Please attach your `KSP.log` (zip it) to the bug on Discord. The mod writes a line `[PlumeTrails] emit:` and `[PlumeTrails] trail:` every few seconds while an engine fires, they say what the mod did. A screenshot with the mod window open helps too.
+> **1.1.0 is in beta.** The newest build (Beta 2) has not been heavily tested. If it misbehaves, tell me on Discord, or use the older V1 RC1 from SpaceDock.
 
-# Discord Server
-https://discord.gg/mrWnhRyV3u
+## What you get
 
-ai assisted, learning c# on it and i made it for fun!
-<details>
-<summary>Images, Click here to expand</summary>
+**The trail**
+- Every solid booster leaves its own trail from its own nozzle. The trails widen and merge into one column.
+- The smoke is thrown out of the flame, braked by the air and keeps swirling.
+- It thins out with altitude and ends at 25 km (adjustable).
+- Solid motors keep smoking faintly for a short while after burnout.
+- Only solid boosters smoke by default. Switch that off to get kerolox, hydrolox and methalox trails too.
 
+**Light**
+- Takes the colour of the sun and sky (Scatterer) and reacts to EVE clouds.
+- Casts a shadow on the ground.
+- Lit by the engine flames at night.
+- Heat haze over the nozzle.
 
-</details>
+**Settings**
+- In-game window (toolbar icon in flight) with a Simple and an Advanced view.
+- Quality presets, temporal upscaling, and optional automatic quality to hold your frame rate.
+- Experimental physical plumes with shock diamonds (off by default).
 
-KSA inspired me to make this mod
-# Credits
+## Installation
 
-Credits to Kyle Kerman (discord:chez_tasty_26158) for making a veeeeeery peak icon for this mod
+1. Download the zip from [SpaceDock](https://spacedock.info/mod/4618) or [GitHub releases](https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases).
+2. Copy its `GameData` folder into your KSP folder, so you end up with `GameData/RaymarchedPlumeTrails`.
 
-# Licence
+Upgrading? Replace the old files but keep the `PluginData` folder, that's where your settings are. If you still have an old `VolumetricContrails` folder, delete it.
 
+The mod checks GitHub for a newer release when KSP starts and asks before updating. To turn that off, set `CheckForUpdates = False` in `PluginData/update.cfg`.
 
-Shield: [![CC BY-NC-SA 4.0][cc-by-nc-sa-shield]][cc-by-nc-sa]
+## Works well with
 
-This work is licensed under a
-[Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License][cc-by-nc-sa].
+Only KSP 1.12.x is required. All of these are optional:
 
-[![CC BY-NC-SA 4.0][cc-by-nc-sa-image]][cc-by-nc-sa]
+| Mod | What it adds |
+|---|---|
+| Waterfall + Avalanche Plumes | The smoke continues from the flame, Avalanche's particle smoke is hidden under the trail. Looks best like this (peak plume mod btw) |
+| SmokeScreen | Needed by Avalanche |
+| Scatterer, EVE | Sky and cloud lighting |
+| ModuleManager | Needed by the mods above (not bundled) |
 
-[cc-by-nc-sa]: http://creativecommons.org/licenses/by-nc-sa/4.0/
-[cc-by-nc-sa-image]: https://licensebuttons.net/l/by-nc-sa/4.0/88x31.png
-[cc-by-nc-sa-shield]: https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg
+## Reporting a bug
+
+Post on [Discord](https://discord.gg/mrWnhRyV3u) with:
+- your zipped `KSP.log`,
+- a screenshot with the mod window open,
+- the craft, quality preset and camera angle.
+
+For a broken looking trail, press **Ctrl+Shift+T** in flight: it saves a dump of the trail and a screenshot.
+
+## About
+
+KSA inspired me to make this mod. AI assisted, learning C# on it, and I made it for fun!
+
+Icon by Kyle Kerman (Discord: chez_tasty_26158), a veeeeeery peak one.
+
+## Licence
+
+[![CC BY-NC-SA 4.0](https://licensebuttons.net/l/by-nc-sa/4.0/88x31.png)](http://creativecommons.org/licenses/by-nc-sa/4.0/)
+
+[Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International](http://creativecommons.org/licenses/by-nc-sa/4.0/)
