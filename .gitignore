@@ -11,3 +11,5 @@ Tools/discord_webhook.txt
 GameData/**/PluginData/
 # local notes for other assistants
 Docs/HANDOFF_FOR_GPT.md
+
+Docs/PROJECT_NOTES.md
