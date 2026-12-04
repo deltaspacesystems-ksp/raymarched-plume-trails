@@ -32,7 +32,8 @@ csproj = open(os.path.join(ROOT, "RaymarchedPlumeTrails.csproj"), encoding="utf-
 ver = re.search(r"<Version>([^<]+)</Version>", csproj).group(1)
 vf = json.load(open(os.path.join(GD, "RaymarchedPlumeTrails.version")))
 vv = "%d.%d.%d" % (vf["VERSION"]["MAJOR"], vf["VERSION"]["MINOR"], vf["VERSION"]["PATCH"])
-if vv != ver:
+base = ver.split("-")[0]      # the .version file and the DLL file version carry no "-beta.N"
+if vv != base:
     errors.append("version file says %s, csproj says %s" % (vv, ver))
 
 dll = os.path.join(GD, "Plugins", "RaymarchedPlumeTrails.dll")
@@ -40,7 +41,7 @@ built = os.path.join(ROOT, "bin", "RaymarchedPlumeTrails.dll")
 if md5(dll) != md5(built):
     errors.append("GameData DLL is not the last build (bin/): run the deploy")
 dv = dll_version(dll)
-if not any(x.startswith(ver) for x in dv):
+if not any(x.startswith(base) for x in dv):
     errors.append("the DLL carries versions %s, not %s" % (dv, ver))
 
 bundle = os.path.join(GD, "Bundles", "raymarchedplumetrails_bundle")
