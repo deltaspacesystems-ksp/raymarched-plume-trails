@@ -1,18 +1,31 @@
+<p align="center">
+  <img src="Icons/rpt_banner.png" alt="Raymarched Plume Trails: volumetric rocket smoke for KSP" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases"><img src="https://img.shields.io/github/v/release/deltaspacesystems-ksp/raymarched-plume-trails?include_prereleases&label=newest&color=2563d6" alt="Newest release"></a>
+  <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases"><img src="https://img.shields.io/github/downloads/deltaspacesystems-ksp/raymarched-plume-trails/total?color=e85a2c" alt="GitHub downloads"></a>
+  <a href="https://spacedock.info/mod/4618"><img src="https://img.shields.io/badge/SpaceDock-download-2563d6" alt="SpaceDock"></a>
+  <a href="https://www.kerbalspaceprogram.com/"><img src="https://img.shields.io/badge/KSP-1.12.5-15161d" alt="KSP 1.12.5"></a>
+  <a href="https://discord.gg/mrWnhRyV3u"><img src="https://img.shields.io/badge/Discord-join-5865F2" alt="Discord"></a>
+</p>
+
 # Raymarched Plume Trails
-
-![Raymarched Plume Trails](Icons/banner_1280x640.png)
-
-[![SpaceDock](https://img.shields.io/badge/SpaceDock-download-2f6f9f)](https://spacedock.info/mod/4618)
-[![KSP 1.12.5](https://img.shields.io/badge/KSP-1.12.5-2f6f9f)](https://www.kerbalspaceprogram.com/)
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2)](https://discord.gg/mrWnhRyV3u)
 
 Volumetric rocket smoke for KSP. Not particles: every trail is raymarched on the GPU and lit by the sun and the sky, so it has a soft bright core and a darker edge.
 
 **Windows only** for now (Linux and macOS shaders coming later).
 
 > **1.1.0 is in beta.** The newest build (Beta 2) has not been heavily tested. If it misbehaves, tell me on Discord, or use the older V1 RC1 from SpaceDock.
+>
+> **Get the newest build:** [1.1.0 Beta 2](https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases/tag/v1.1.0-beta.2). GitHub's front page shows V1 RC1 as "Latest" because betas are marked as pre-releases.
 
-## What you get
+## 📸 Screenshots
+
+<!-- in-game screenshots go here -->
+<br><br><br>
+
+## ✨ What you get
 
 **The trail**
 - Every solid booster leaves its own trail from its own nozzle. The trails widen and merge into one column.
@@ -32,7 +45,7 @@ Volumetric rocket smoke for KSP. Not particles: every trail is raymarched on the
 - Quality presets, temporal upscaling, and optional automatic quality to hold your frame rate.
 - Experimental physical plumes with shock diamonds (off by default).
 
-## Installation
+## 📦 Installation
 
 1. Download the zip from [SpaceDock](https://spacedock.info/mod/4618) or [GitHub releases](https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases).
 2. Copy its `GameData` folder into your KSP folder, so you end up with `GameData/RaymarchedPlumeTrails`.
@@ -41,7 +54,7 @@ Upgrading? Replace the old files but keep the `PluginData` folder, that's where 
 
 The mod checks GitHub for a newer release when KSP starts and asks before updating. To turn that off, set `CheckForUpdates = False` in `PluginData/update.cfg`.
 
-## Works well with
+## 🤝 Works well with
 
 Only KSP 1.12.x is required. All of these are optional:
 
@@ -52,7 +65,7 @@ Only KSP 1.12.x is required. All of these are optional:
 | Scatterer, EVE | Sky and cloud lighting |
 | ModuleManager | Needed by the mods above (not bundled) |
 
-## Reporting a bug
+## 🐛 Reporting a bug
 
 Post on [Discord](https://discord.gg/mrWnhRyV3u) with:
 - your zipped `KSP.log`,
@@ -61,13 +74,13 @@ Post on [Discord](https://discord.gg/mrWnhRyV3u) with:
 
 For a broken looking trail, press **Ctrl+Shift+T** in flight: it saves a dump of the trail and a screenshot.
 
-## About
+## 🚀 About
 
 KSA inspired me to make this mod. AI assisted, learning C# on it, and I made it for fun!
 
 Icon by Kyle Kerman (Discord: chez_tasty_26158), a veeeeeery peak one.
 
-## Licence
+## 📄 Licence
 
 [![CC BY-NC-SA 4.0](https://licensebuttons.net/l/by-nc-sa/4.0/88x31.png)](http://creativecommons.org/licenses/by-nc-sa/4.0/)
 
