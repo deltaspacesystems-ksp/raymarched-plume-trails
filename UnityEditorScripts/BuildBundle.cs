@@ -28,6 +28,11 @@ public class BuildBundle
         if (!Directory.Exists(outputDir))
             Directory.CreateDirectory(outputDir);
 
+        // a compute shader has code only for the APIs listed here; the default is D3D11 alone and Unity 6 players draw with D3D12
+        PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false);
+        PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64,
+            new[] { UnityEngine.Rendering.GraphicsDeviceType.Direct3D11, UnityEngine.Rendering.GraphicsDeviceType.Direct3D12 });
+
         BuildPipeline.BuildAssetBundles(
             outputDir,
             BuildAssetBundleOptions.None,

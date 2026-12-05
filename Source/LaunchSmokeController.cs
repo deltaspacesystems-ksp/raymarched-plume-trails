@@ -430,10 +430,12 @@ namespace RaymarchedPlumeTrails
             for (int li = 0; li < groupSamples.Count; li++)
             {
                 PlumeKind lk = groupSamples[li].kind;
+                if (SmokeTuning.TrailOnlySolid && lk != PlumeKind.Solid) continue;      // "Solid boosters" in the window: liquid engines get no light of ours
                 float radFrac = lk == PlumeKind.Solid ? 0.06f : lk == PlumeKind.Kerolox ? 0.025f : lk == PlumeKind.Methalox ? 0.012f : lk == PlumeKind.Hypergolic ? 0.02f : 0.003f;
                 float jetW = 0.5f * groupSamples[li].thrustKN * 1000f * Mathf.Max(groupSamples[li].isp, 150f) * 9.80665f;
                 lumW += jetW * radFrac * Mathf.Clamp01(groupSamples[li].thrustFraction > 0f ? groupSamples[li].thrustFraction : aggThrottle);
             }
+            if (lumW <= 0f) return;      // nothing that counts is burning: no lamp (the old one goes out by itself)
             float airDim = Mathf.Lerp(0.5f, 1f, Mathf.Clamp01((float)vessel.atmDensity * 2f));       // in thin air the flame is bigger but fainter
             float lightRange = Mathf.Clamp(Mathf.Sqrt(lumW / (4f * Mathf.PI * 0.35f)), 25f, 1500f);
             float lightPower = Mathf.Clamp(lumW / (4f * Mathf.PI * 100f) / 1.1e4f, 0f, 10f) * airDim;
@@ -443,6 +445,7 @@ namespace RaymarchedPlumeTrails
                 for (int li = 0; li < groupSamples.Count; li++)
                 {
                     uint pid = groupSamples[li].partId;
+                    if (SmokeTuning.TrailOnlySolid && groupSamples[li].kind != PlumeKind.Solid) continue;
                     if (!seen.Add(pid)) continue;
                     Part wp = null;
                     for (int pi = 0; pi < vessel.parts.Count; pi++) if (vessel.parts[pi].flightID == pid) { wp = vessel.parts[pi]; break; }
@@ -463,7 +466,7 @@ namespace RaymarchedPlumeTrails
                 Vector3 hitL = centroid + offsetDir * Mathf.Max(surfDist - 1.5f, 1f);
                 float impactRange = Mathf.Clamp(Mathf.Max(lightRange * 0.85f, 16f * Mathf.Max(sizeFactor, 0.3f)), 45f, 360f);
                 Color hot = Color.Lerp(flameRgb, new Color(1f, 0.92f, 0.78f), 0.4f);
-                EngineLights.Report(key + 100003, hitL, hot, impactRange, lightPower * 1.5f);
+                EngineLights.Report(key + 100003, hitL, hot, impactRange, lightPower);
             }
         }
 
