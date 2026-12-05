@@ -5,7 +5,7 @@ Volumetric rocket smoke for KSP. Not particles: every trail is raymarched on the
 
 **Windows only** for now (Linux and macOS shaders coming later).
 
-> **1.1.0 is in beta.** The newest build (Beta 2) has not been heavily tested. If it misbehaves, tell me on Discord, or use the older V1 RC1 from SpaceDock.
+> **1.1.0 is in beta.** The newest build (Beta 2.1) has not been heavily tested. If it misbehaves, tell me on Discord, or use the older V1 RC1 from SpaceDock.
 
 ## What you get
 
