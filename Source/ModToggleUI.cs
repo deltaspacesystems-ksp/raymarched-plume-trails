@@ -404,6 +404,7 @@ namespace RaymarchedPlumeTrails
             GUILayout.Space(20);
             GUILayout.EndScrollView();
             GUILayout.EndHorizontal();
+            if (!advanced) DrawHelpLine();
             if (repaint) { List<string> t = shownSections; shownSections = nextSections; nextSections = t; }
 
             // ---- resize: a plain box in the corner
@@ -422,89 +423,101 @@ namespace RaymarchedPlumeTrails
         }
 
         // ------------------------------------------------------------------------------------------------------------
-        //  THE SIMPLE VIEW: what a player switches - each with one line saying what it does. Everything here is also in the
-        //  advanced view; nothing here is a different setting.
+        //  THE SIMPLE VIEW: what a player switches, in plain words; hovering a control explains it in the line at the
+        //  bottom of the window. Everything here is also in the advanced view; nothing here is a different setting.
         // ------------------------------------------------------------------------------------------------------------
-        private static GUIStyle descStyle;
+        private static GUIStyle helpStyle;
         private static int changedCache;
         private static float changedStamp;
+        private static readonly string[] EngineChoices = { "Solid boosters", "All engines" };
 
         private static void Head(string text)
         {
-            GUILayout.Space(10);
+            GUILayout.Space(12);
             GUILayout.Label("<b>" + text + "</b>");
         }
 
-        private static void Desc(string text)
+        private static bool STog(bool value, string label, string help)
         {
-            if (descStyle == null) { descStyle = new GUIStyle(GUI.skin.label) { wordWrap = true }; descStyle.padding.left = 22; }
-            GUILayout.Label(text, descStyle);
+            return GUILayout.Toggle(value, new GUIContent(" " + label, help));
         }
 
-        private static bool STog(bool value, string label, string desc)
-        {
-            bool v = GUILayout.Toggle(value, " " + label);
-            if (desc != null) Desc(desc);
-            return v;
-        }
-
-        private static float SSlider(string label, float value, float min, float max, string format)
+        private static int SChoice(string label, int value, string[] choices, string help)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Space(22);
-            GUILayout.Label(label, GUILayout.Width(230));
-            GUILayout.Label(value.ToString(format), GUILayout.Width(52));
+            GUILayout.Label(new GUIContent(label, help), GUILayout.Width(170));
+            var items = new GUIContent[choices.Length];
+            for (int i = 0; i < choices.Length; i++) items[i] = new GUIContent(choices[i], help);
+            int r = GUILayout.SelectionGrid(value, items, items.Length);
+            GUILayout.EndHorizontal();
+            return r;
+        }
+
+        private static float SSlider(string label, float value, float min, float max, string shown, string help)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(new GUIContent(label, help), GUILayout.Width(170));
             float r = GUILayout.HorizontalSlider(value, min, max);
+            GUILayout.Space(8);
+            GUILayout.Label(shown, GUILayout.Width(70));
             GUILayout.EndHorizontal();
             return r;
         }
 
         private void DrawSimple()
         {
-            Head("Smoke");
-            bool newState = STog(ModSettings.Enabled, "Enabled", null);
+            GUILayout.Space(6);
+            bool newState = STog(ModSettings.Enabled, "Mod enabled", "The master switch. Off: no smoke and no effects.");
             if (newState != ModSettings.Enabled)
             {
                 ModSettings.Enabled = newState;
                 if (newState) AssetLoader.EnsureLoaded();
                 if (button != null) button.SetTexture(newState ? iconOn : iconOff);
             }
-            GUILayout.BeginHorizontal();
-            GUILayout.Space(22);
-            GUILayout.Label("Quality", GUILayout.Width(70));
-            SmokeTuning.QualityPreset = GUILayout.SelectionGrid(SmokeTuning.QualityPreset, SmokeQuality.PresetNames, SmokeQuality.PresetNames.Length);
-            GUILayout.EndHorizontal();
-            SmokeTuning.AutoQuality = STog(SmokeTuning.AutoQuality, "Adapt the quality to the frame rate", "Lowers the quality step by step when the frame takes too long, and raises it again when there is room.");
+            GUI.enabled = ModSettings.Enabled;
 
-            Head("Rocket trail");
-            SmokeTuning.NewTrail = STog(SmokeTuning.NewTrail, "Volumetric trail", "The smoke column a rocket leaves behind: grows out of the flame, widens and drifts, lit by the sun and the sky.");
-            if (SmokeTuning.NewTrail)
-            {
-                SmokeTuning.NewTrailRoot = STog(SmokeTuning.NewTrailRoot, "Grows out of the flame", "The exhaust leaves along the nozzle and curls into the track of a turning rocket.");
-                SmokeTuning.NewTrailDensityK = SSlider("Density of the smoke", SmokeTuning.NewTrailDensityK, 1f, 30f, "F1");
-                SmokeTuning.NewTrailGlow = SSlider("Glow of the hot exhaust", SmokeTuning.NewTrailGlow, 0f, 4f, "F2");
-                SmokeTuning.NewTrailMaxRadius = SSlider("Width of old smoke (m)", SmokeTuning.NewTrailMaxRadius, 20f, 200f, "F0");
-                SmokeTuning.NewTrailLife = SSlider("Lifetime (s)", SmokeTuning.NewTrailLife, 30f, 900f, "F0");
-                SmokeTuning.TrailOnlySolid = STog(SmokeTuning.TrailOnlySolid, "Trail only from solid boosters (off: fuel-specific trails)", null);
-                SmokeTuning.NewTrailEndAltitude = SSlider("Trail ends at altitude (km, 0 = no limit)", SmokeTuning.NewTrailEndAltitude, 0f, 100f, "F0");
-                SmokeTuning.NewTrailShadow = STog(SmokeTuning.NewTrailShadow, "Casts a shadow on the ground", null);
-                SmokeTuning.HideStockSmoke = STog(SmokeTuning.HideStockSmoke, "Hide the engines' own particle smoke", "Engine parts often bring a particle smoke of their own; it would hang between the flame and the trail.");
-            }
+            Head("Performance");
+            SmokeTuning.QualityPreset = SChoice("Quality", SmokeTuning.QualityPreset, SmokeQuality.PresetNames, "Lower is faster, higher looks smoother.");
+            SmokeTuning.AutoQuality = STog(SmokeTuning.AutoQuality, "Lower it automatically when the game slows down", "Steps the quality down while frames take too long, and back up when there is room.");
 
-            Head("Engines");
-            SmokeTuning.HeatHaze = STog(SmokeTuning.HeatHaze, "Heat haze", "The air over the nozzle shimmers.");
-            SmokeTuning.EngineLights = STog(SmokeTuning.EngineLights, "Flame lights the scene", "The pad, the ground and the rocket are lit in the colour of the flame.");
-            SmokeTuning.PhysicalPlumes = STog(SmokeTuning.PhysicalPlumes, "Physical plumes", "Shock diamonds, core and afterburning computed from the engine's own numbers (replaces the Waterfall flame while drawn).");
+            Head("Smoke trail");
+            SmokeTuning.NewTrail = STog(SmokeTuning.NewTrail, "Leave a smoke trail", "The smoke column behind the rocket, lit by the sun and the sky.");
+            GUI.enabled = ModSettings.Enabled && SmokeTuning.NewTrail;
+            SmokeTuning.TrailOnlySolid = SChoice("Which engines smoke", SmokeTuning.TrailOnlySolid ? 0 : 1, EngineChoices, "All engines: liquid engines get trails too, different for kerolox, hydrolox and methalox.") == 0;
+            SmokeTuning.NewTrailDensityK = SSlider("Thickness", SmokeTuning.NewTrailDensityK, 1f, 30f, SmokeTuning.NewTrailDensityK.ToString("F1"), "How dense the smoke is.");
+            SmokeTuning.NewTrailMaxRadius = SSlider("Width", SmokeTuning.NewTrailMaxRadius, 20f, 200f, SmokeTuning.NewTrailMaxRadius.ToString("F0") + " m", "How wide old smoke grows.");
+            SmokeTuning.NewTrailLife = SSlider("Stays for", SmokeTuning.NewTrailLife, 30f, 900f, (SmokeTuning.NewTrailLife / 60f).ToString("F1") + " min", "How long the smoke stays in the sky.");
+            float end = SmokeTuning.NewTrailEndAltitude;
+            SmokeTuning.NewTrailEndAltitude = SSlider("Up to altitude", end, 0f, 100f, end < 0.5f ? "no limit" : end.ToString("F0") + " km", "No smoke above this height. All the way left: no limit.");
+            SmokeTuning.NewTrailGlow = SSlider("Glow at the nozzle", SmokeTuning.NewTrailGlow, 0f, 4f, SmokeTuning.NewTrailGlow.ToString("F2"), "How brightly the flame lights the smoke next to the nozzle. Does not change the light on the ground.");
+            SmokeTuning.NewTrailRoot = STog(SmokeTuning.NewTrailRoot, "Smoke grows out of the flame", "The exhaust leaves along the nozzle and curls into the path of a turning rocket.");
+            SmokeTuning.NewTrailShadow = STog(SmokeTuning.NewTrailShadow, "Shadow on the ground", "The trail casts a shadow on the ground and the buildings.");
+            SmokeTuning.HideStockSmoke = STog(SmokeTuning.HideStockSmoke, "Hide the engines' own particle smoke", "Many engines bring their own smoke, which would hang between the flame and the trail.");
+            GUI.enabled = ModSettings.Enabled;
+
+            Head("Engine effects");
+            SmokeTuning.HeatHaze = STog(SmokeTuning.HeatHaze, "Heat haze", "The air behind the nozzle shimmers.");
+            SmokeTuning.EngineLights = STog(SmokeTuning.EngineLights, "Flames light up the surroundings", "The pad, the ground and the rocket are lit in the colour of the flame. Follows \"Which engines smoke\".");
+            SmokeTuning.PhysicalPlumes = STog(SmokeTuning.PhysicalPlumes, "Physical flames (experimental)", "Flames with shock diamonds computed from the engine; replaces the Waterfall flame while drawn.");
+            GUI.enabled = true;
 
             GUILayout.Space(14);
             GUILayout.BeginHorizontal();
             if (Time.unscaledTime >= changedStamp) { changedCache = SmokeTuningConfig.ChangedCount(); changedStamp = Time.unscaledTime + 0.5f; }
             int changed = changedCache;
-            GUILayout.Label(changed == 0 ? "All settings at their defaults." : changed + " setting(s) changed from the defaults (saved when the window closes).");
+            GUILayout.Label(changed == 0 ? "All settings at their defaults." : changed + " setting(s) changed (saved when you close the window).");
             GUILayout.FlexibleSpace();
             if (changed > 0 && GUILayout.Button("Reset to defaults")) SmokeTuningConfig.ResetToDefaults();
             GUILayout.EndHorizontal();
-            Desc("Every slider, the legacy renderer and the debug tools are under Advanced.");
+        }
+
+        // outside the scroll view, so the explanation of the hovered control is always on screen
+        private static void DrawHelpLine()
+        {
+            if (helpStyle == null) helpStyle = new GUIStyle(GUI.skin.box) { wordWrap = true, alignment = TextAnchor.MiddleLeft };
+            GUILayout.Box(string.IsNullOrEmpty(GUI.tooltip) ? "Hover over a setting to see what it does." : GUI.tooltip,
+                helpStyle, GUILayout.Height(42), GUILayout.ExpandWidth(true));
+            GUILayout.Space(14);      // clear of the resize corner
         }
 
         private void DrawControls()
@@ -625,6 +638,8 @@ namespace RaymarchedPlumeTrails
                 {
                     SmokeTuning.NewTrailSunBright = Slider("    sun brightness", SmokeTuning.NewTrailSunBright, 0.5f, 12f);
                     SmokeTuning.NewTrailSkyBright = Slider("    sky light", SmokeTuning.NewTrailSkyBright, 0f, 3f);
+                    SmokeTuning.NewTrailExposure = Slider("    exposure by day (0 = no film curve)", SmokeTuning.NewTrailExposure, 0f, 2f);
+                    SmokeTuning.NewTrailGamma = Slider("    shadow lift (gamma)", SmokeTuning.NewTrailGamma, 1f, 2.4f);
                 }
                 SmokeTuning.NewTrailRoundLobes = Slider("  Round lobes (0 = stringy noise, 1+ = round billows)", SmokeTuning.NewTrailRoundLobes, 0f, 1.5f);
                 SmokeTuning.NewTrailDetail = Slider("  small lobes on the big ones (cauliflower)", SmokeTuning.NewTrailDetail, 0f, 0.8f);

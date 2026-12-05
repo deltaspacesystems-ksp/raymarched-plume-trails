@@ -676,7 +676,7 @@ namespace RaymarchedPlumeTrails
                 Vector3 fp = (Vector3)(nl.rel - anchor);
                 foreach (KeyValuePair<int, Head> kv in heads)
                     if (kv.Value.pts != null && kv.Value.n > 0) { fp = (Vector3)(kv.Value.pts[0] - anchor); break; }
-                float burning = Mathf.Exp(-Mathf.Max(0f, now - nl.t) / 0.5f) * SmokeTuning.NewTrailEngineLight;
+                float burning = Mathf.Exp(-Mathf.Max(0f, now - nl.t) / 0.5f) * SmokeTuning.NewTrailEngineLight * SmokeTuning.NewTrailGlow;
                 float fr = 70f + 6f * nl.r0;
                 mb.SetVector("_TrFlame", new Vector4(fp.x, fp.y, fp.z, fr));
                 mb.SetVector("_TrFlameCol", new Vector4(1.0f * burning, 0.62f * burning, 0.30f * burning, 0f));
@@ -693,6 +693,7 @@ namespace RaymarchedPlumeTrails
                 mb.SetVector("_TrEveMap", new Vector4(mv & 1, (mv >> 1) & 1, (mv >> 2) & 1, (mv >> 3) & 1));
             }
             mb.SetVector("_TrKsa", new Vector4(SmokeTuning.NewTrailPhysicalLight ? 1f : 0f, SmokeTuning.NewTrailSunBright, SmokeTuning.NewTrailSkyBright, SmokeTuning.NewTrailDarkEdge));
+            mb.SetVector("_TrTone", new Vector4(SmokeTuning.NewTrailExposure, SmokeTuning.NewTrailGamma, 0f, 0f));
             mb.SetColor("_TrGlowCol", glowCol * SmokeTuning.NewTrailGlow);
             mb.SetVector("_TrLook3", new Vector4(Inflate, SmokeTuning.NewTrailBillow, SmokeTuning.NewTrailBillowFreq, SmokeTuning.NewTrailLightGain));
             mb.SetVector("_TrLook2", new Vector4(SmokeTuning.NewTrailSun, SmokeTuning.NewTrailAmbient, SmokeTuning.NewTrailDarkEdge, 1f));
