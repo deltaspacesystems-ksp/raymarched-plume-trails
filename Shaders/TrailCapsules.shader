@@ -290,6 +290,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _TrKsa;                         // x = 1: physical lighting (sun scattering + sky light, added, not a palette blend), y = sun brightness, z = sky brightness, w = dark edge
             float4 _TrGlowCol;                     // rgb = the colour * strength of the glow of the hot exhaust (the heat of the segments: next to the nozzle)
             float4 _TrLook6;                       // x = the inner fill: from this profile inward the smoke is solid, not eroded (0 = off)
+            float4 _TrTone;                        // physical light only: x = exposure of the film curve (0 = off), y = gamma of the screen
             float4 _TrLook4;                       // x = how much of the extinction the light feels (the light goes deeper than the view ray)
             float4 _TrQuality;                    // view budget, near/full sun samples, lighting reuse interval
             float _TrLightReuseT;                  // the light of a sample may be reused only once the ray lets through less than this (above 1 = reuse always)
@@ -872,13 +873,14 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             // a narrow forward lobe for the direct beam (exp) and a broad lobe for the light scattered many times (BeerMS: it goes deep, the
                             // smoke is soft and bright inside), the latter weaker at the rim (dark edge); PLUS the sky, blocked by the smoke around the point
                             // (the core gets less than the rim). The colours are the sun's and the sky's at the place of the smoke (Scatterer).
-                            float edgeK = lerp(_TrKsa.w, 1.0, saturate(prof));
+                            // the noise is part of the depth: the crest of every lobe is a rim of its own, so the lobes shade each other
+                            float edgeK = lerp(_TrKsa.w, 1.0, smoothstep(0.0, 1.0, saturate(prof + nprof)));
                             // An unresolved density peak should still receive broad scattered light.
-                            float directT = lerp(exp(-dl), BeerMS(dl), 0.25);
+                            float directT = exp(-dl);
                             float sc = directT * directPh + BeerMS(dl) * indirectPh * edgeK;          // dl: the depth the light feels (self-shadow depth setting)
                             float3 skyAmb = _TrAmbSky.rgb;
                             float skyL = dot(skyAmb, float3(0.3333, 0.3333, 0.3333));
-                            skyAmb = lerp(float3(skyL, skyL, skyL), skyAmb, 0.6);
+                            skyAmb = lerp(float3(skyL, skyL, skyL), skyAmb, 0.9);      // the shadows take the blue of the sky
                             // the clouds of EVE above the smoke: the sun through them (the sky light dims a little under a cloud deck too)
                             float cloudT = EveCloudLight(mul(transpose(R), p) + _TrAnchorW.xyz, normalize(mul(transpose(R), sunL)));
                             // Broad sky light follows the smooth profile, not individual
@@ -937,6 +939,15 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
 
                 float3 Lc = L * _TrLook2.w;
                 Lc = Lc / (1.0 + 0.12 * max(Lc - 1.0, 0.0));
+                // FILM CURVE (physical light): the light is linear and goes far above 1 on the sunlit side; written as it was, the whole plume clipped to flat white.
+                // The curve (the common ACES fit) keeps the highlights apart, the gamma brings the shadows back to what a screen shows. On the colour, not on the premultiplied one.
+                [branch] if (_TrKsa.x > 0.5 && _TrTone.x > 0.0)
+                {
+                    float op = max(1.0 - T, 1e-4);
+                    float3 c = Lc / op * _TrTone.x;
+                    c = saturate(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14));
+                    Lc = lerp(Lc, pow(c, 1.0 / max(_TrTone.y, 1.0)) * op, day);      // by day only: the lamps and the flame at night keep their look
+                }
                 // MOTION VECTORS for the temporal upscaling: the density-weighted point of the smoke on this pixel, where it was a frame ago (it moved with the growth of the
                 // capsules), as a shift in screen uv, weighted like the distance (the resolve divides by the weight)
                 float2 motionUv = float2(0.0, 0.0);

@@ -263,13 +263,14 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
                 return;
             }
 
-            int kernel = compute.FindKernel("BakeNoise");
-            if (kernel < 0)
+            // FindKernel throws on a missing kernel; one is missing when the bundle has no code for this graphics API
+            if (!compute.HasKernel("BakeNoise"))
             {
-                Debug.LogError("[PlumeTrails] Compute shader has no 'BakeNoise' kernel - the bundle is " +
-                    "older than the plugin. Rebuild the AssetBundle.");
+                Debug.LogError("[PlumeTrails] no 'BakeNoise' compute kernel for " + SystemInfo.graphicsDeviceType +
+                    " in the AssetBundle, the smoke has no noise. Start KSP with -force-d3d11 or update the mod.");
                 return;
             }
+            int kernel = compute.FindKernel("BakeNoise");
 
             RenderTexture tex = new RenderTexture(NoiseResolution, NoiseResolution, 0, RenderTextureFormat.ARGBHalf)
             {
@@ -335,7 +336,7 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
             compute.SetInts("_NoiseResolution", NoiseResolution, NoiseResolution, NoiseResolution);
             compute.SetInt("_WorleyCells", WorleyCells);
             compute.SetInt("_WorleyOctaves", WorleyOctaves);
-            compute.SetFloat("_WorleySoftK", 4f);         // rounder cell edges (8 left creases that read as flat plates at the sharp edge)
+            compute.SetFloat("_WorleySoftK", 24f);        // nearly the plain minimum: the creases between the cells are the valleys of the cauliflower (4 rounded them into clay)
             int groups = NoiseResolution / 4;
             compute.SetTexture(kb, "_WorleyOut", wt); compute.SetBuffer(kb, "_WorleyStats", stats);
             compute.Dispatch(kb, groups, groups, groups);

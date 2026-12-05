@@ -16,7 +16,7 @@ namespace RaymarchedPlumeTrails
         {
             public Light light;
             public Vector3 pos; public Color color; public float range, intensity;
-            public float shownIntensity;
+            public float shownIntensity, smokeIntensity;
             public float lastReport;
             public float seed;
             public float born;
@@ -28,21 +28,24 @@ namespace RaymarchedPlumeTrails
         public const int SmokeLamps = 4;
         private static readonly float[] lampScore = new float[SmokeLamps];
 
+        // the smoke's lamps keep this strength whatever the light on the ground is set to (EngineLightIntensity)
+        private const float SmokeLampStrength = 1.5f;
+
         // The lamps as the smoke sees them: the brightest few, in the trail's frame (body-fixed, from the anchor). at.w = range, colour = colour * intensity.
         public static void FillSmokeLamps(Vector4[] at, Vector4[] colour, QuaternionD worldToBody, Vector3d bodyPosition, Vector3d anchor, float gain)
         {
             for (int i = 0; i < SmokeLamps; i++) { at[i] = colour[i] = Vector4.zero; lampScore[i] = 0f; }
             foreach (Entry e in entries.Values)
             {
-                if (e.light == null || !e.light.enabled) continue;
-                float score = e.light.intensity * e.light.range;
+                if (e.light == null || e.smokeIntensity <= 0.02f) continue;
+                float score = e.smokeIntensity * e.light.range;
                 int weakest = 0;
                 for (int i = 1; i < SmokeLamps; i++) if (lampScore[i] < lampScore[weakest]) weakest = i;
                 if (score <= lampScore[weakest]) continue;
                 lampScore[weakest] = score;
                 Vector3 p = (Vector3)(worldToBody * ((Vector3d)e.light.transform.position - bodyPosition) - anchor);
                 at[weakest] = new Vector4(p.x, p.y, p.z, e.light.range);
-                colour[weakest] = (Vector4)(e.light.color * (e.light.intensity * gain));
+                colour[weakest] = (Vector4)(e.light.color * (e.smokeIntensity * gain));
             }
         }
 
@@ -85,6 +88,7 @@ namespace RaymarchedPlumeTrails
                 e.light.color = e.color;
                 e.light.range = e.range * SmokeTuning.EngineLightRange;
                 e.light.intensity = e.shownIntensity * flick * SmokeTuning.EngineLightIntensity;
+                e.smokeIntensity = e.shownIntensity * flick * SmokeLampStrength;
                 e.light.enabled = e.light.intensity > 0.02f;
             }
             for (int i = 0; i < dead.Count; i++)
