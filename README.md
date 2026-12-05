@@ -20,7 +20,7 @@ Volumetric rocket smoke for KSP. Not particles: every trail is raymarched on the
 >
 > **Get the newest build:** [1.1.0 Beta 2.1](https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases/tag/v1.1.0-beta.2.1). GitHub's front page shows V1 RC1 as "Latest" because betas are marked as pre-releases.
 
-## 📸 Screenshots
+## Screenshots
 
 <!-- in-game screenshots go here -->
 <br><br><br>
