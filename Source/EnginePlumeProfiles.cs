@@ -14,6 +14,7 @@ namespace RaymarchedPlumeTrails
         public bool enabled = true;
         public float sizeScale = 1f;      // x the liquid plume size
         public float densityScale = 1f;   // x the liquid plume density
+        public float trailScale = 1f;     // x the density of the trail this engine leaves (0 = none)
         public float visibilityMul = 1f;  // extra x on top of the kind's visibility
         public float waterFrac = -1f;     // mass fraction of H2O in the exhaust; < 0 = kind default
         public float dilution = -1f;
@@ -111,78 +112,164 @@ namespace RaymarchedPlumeTrails
         }
     }
 
-    // Per-engine plume configuration. Every engine is classified automatically from its propellants; a part can
-    // override that with a node in any .cfg (see GameData/RaymarchedPlumeTrails/Engines/engines.cfg):
+    // Per-engine plume configuration. Every engine is classified automatically from its propellants; any .cfg can then adjust it with
+    // RPT_ENGINE nodes (see GameData/RaymarchedPlumeTrails/Engines/engines.cfg and Docs/modding.md). They are ordinary config nodes: ModuleManager
+    // patches them like any other, and nothing here needs ModuleManager.
     //
     //   RPT_ENGINE
     //   {
-    //       part = restock-engine-torch      // part name, may be repeated
-    //       plume = kerolox                  // solid | kerolox | hydrolox | methalox | hypergolic | nuclear | none
+    //       // WHICH ENGINES (one of the first two)
+    //       part = restock-engine-torch      // a part name; may be repeated
+    //       engineID = Default               //   optional: only this ModuleEngines of the part (multi-mode engines)
+    //       forKind = hydrolox               // or EVERY engine the automatic classification calls this: solid | kerolox | hydrolox | methalox | hypergolic | nuclear
+    //
+    //       // WHAT TO CHANGE (only the keys that are present)
+    //       plume = kerolox                  // what it burns, solid | kerolox | hydrolox | methalox | hypergolic | nuclear | none  (not with forKind)
     //       sizeScale = 1.2                  // x plume size (liquid engines)
     //       densityScale = 1.3               // x plume density
+    //       trailScale = 0                   // x the density of its trail; 0 = no trail at all (the plume and the flame light stay)
     //       visibility = 1                   // extra x on the kind's visibility
     //       waterFrac = 0.28                 // H2O mass fraction of the exhaust
+    //       dilution = 45                    // how far the plume is diluted by air and still seen
     //       chamberPressure = 20             // MPa (physical plume)
     //       expansionRatio = 69              // nozzle exit / throat area
     //       exitDiameter = 2.4               // m
     //       nozzle = bell                    // bell | conical | aerospike (decides the angle at the nozzle lip and altitude compensation)
     //       exitAngle = 12                   // nozzle exit half-angle, degrees (default: bell 10, conical 15, aerospike 0)
     //   }
+    //
+    // Nodes that select the same engine are MERGED, not replaced. A key set in several of them takes the value of the most specific one
+    // (forKind, then part, then part + engineID); between nodes of the same specificity the one loaded last wins.
     public static class EnginePlumeProfiles
     {
+        private static readonly string[] SelectorKeys = { "part", "engineID", "forKind" };
+        private static readonly string[] ValueKeys =
+        {
+            "plume", "sizeScale", "densityScale", "trailScale", "visibility", "waterFrac", "dilution",
+            "chamberPressure", "expansionRatio", "exitDiameter", "exitAngle", "nozzle"
+        };
+
+        // What one RPT_ENGINE node says; a field is set only when the node holds that key.
         private class Override
         {
             public PlumeKind? kind;
-            public float? sizeScale, densityScale, visibility, waterFrac, dilution, chamberPressureMPa, expansionRatio, exitDiameter, exitAngle;
+            public float? sizeScale, densityScale, trailScale, visibility, waterFrac, dilution, chamberPressureMPa, expansionRatio, exitDiameter, exitAngle;
             public NozzleType? nozzle;
+
+            public void ApplyTo(EnginePlumeProfile p)
+            {
+                if (kind.HasValue) p.kind = kind.Value;
+                if (sizeScale.HasValue) p.sizeScale = sizeScale.Value;
+                if (densityScale.HasValue) p.densityScale = densityScale.Value;
+                if (trailScale.HasValue) p.trailScale = trailScale.Value;
+                if (visibility.HasValue) p.visibilityMul = visibility.Value;
+                if (waterFrac.HasValue) p.waterFrac = waterFrac.Value;
+                if (dilution.HasValue) p.dilution = dilution.Value;
+                if (chamberPressureMPa.HasValue) p.chamberPressure = chamberPressureMPa.Value * 1e6f;
+                if (expansionRatio.HasValue) p.expansionRatio = expansionRatio.Value;
+                if (exitDiameter.HasValue) p.exitDiameter = exitDiameter.Value;
+                if (exitAngle.HasValue) p.exitHalfAngle = exitAngle.Value;
+                if (nozzle.HasValue) p.nozzle = nozzle.Value;
+            }
         }
 
-        private static readonly Dictionary<string, Override> overrides = new Dictionary<string, Override>(StringComparer.OrdinalIgnoreCase);
+        // the nodes in the order they were loaded, by what they select
+        private static readonly List<Override>[] byKind = NewKindLists();
+        private static readonly Dictionary<string, List<Override>> byPart = new Dictionary<string, List<Override>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, List<Override>> byPartEngine = new Dictionary<string, List<Override>>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, EnginePlumeProfile> cache = new Dictionary<string, EnginePlumeProfile>(StringComparer.OrdinalIgnoreCase);
         private static bool loaded;
 
+        private static List<Override>[] NewKindLists()
+        {
+            var lists = new List<Override>[Enum.GetValues(typeof(PlumeKind)).Length];
+            for (int i = 0; i < lists.Length; i++) lists[i] = new List<Override>();
+            return lists;
+        }
+
+        // part names are written with '.' or '_' (config names use '_', the game's part names '.')
+        private static string PartKey(string name) { return name.Trim().Replace('_', '.'); }
+
         public static void Load()
         {
-            overrides.Clear();
+            for (int i = 0; i < byKind.Length; i++) byKind[i].Clear();
+            byPart.Clear();
+            byPartEngine.Clear();
             cache.Clear();
             loaded = true;
+            int nodes = 0;
             try
             {
-                ConfigNode[] nodes = GameDatabase.Instance.GetConfigNodes("RPT_ENGINE");
-                foreach (ConfigNode n in nodes)
-                {
-                    Override o = new Override();
-                    string plume = n.GetValue("plume");
-                    if (!string.IsNullOrEmpty(plume))
-                    {
-                        PlumeKind k;
-                        if (TryParseKind(plume, out k)) o.kind = k;
-                        else Debug.LogWarning("[PlumeTrails] RPT_ENGINE: unknown plume '" + plume + "'");
-                    }
-                    o.sizeScale = Parse(n, "sizeScale");
-                    o.densityScale = Parse(n, "densityScale");
-                    o.visibility = Parse(n, "visibility");
-                    o.waterFrac = Parse(n, "waterFrac");
-                    o.dilution = Parse(n, "dilution");
-                    o.chamberPressureMPa = Parse(n, "chamberPressure");
-                    o.expansionRatio = Parse(n, "expansionRatio");
-                    o.exitDiameter = Parse(n, "exitDiameter");
-                    o.exitAngle = Parse(n, "exitAngle");
-                    string nz = n.GetValue("nozzle");
-                    if (!string.IsNullOrEmpty(nz))
-                    {
-                        try { o.nozzle = (NozzleType)Enum.Parse(typeof(NozzleType), nz.Trim(), true); }
-                        catch { Debug.LogWarning("[PlumeTrails] RPT_ENGINE: unknown nozzle '" + nz + "' (bell | conical | aerospike)"); }
-                    }
-                    foreach (string part in n.GetValues("part"))
-                        overrides[part.Trim().Replace('_', '.')] = o;
-                }
-                Debug.Log("[PlumeTrails] engine plume overrides: " + overrides.Count + " part(s)");
+                foreach (UrlDir.UrlConfig url in GameDatabase.Instance.GetConfigs("RPT_ENGINE"))
+                    if (Register(url.config, url.url)) nodes++;
+                Debug.Log("[PlumeTrails] engine plume configs: " + nodes + " RPT_ENGINE node(s)");
             }
             catch (Exception e)
             {
                 Debug.LogWarning("[PlumeTrails] engine plume configs not loaded: " + e.Message);
             }
+        }
+
+        private static void Warn(string origin, string what)
+        {
+            Debug.LogWarning("[PlumeTrails] RPT_ENGINE (" + origin + "): " + what);
+        }
+
+        // reads one node and files it under what it selects; false = the node selects nothing and is ignored
+        private static bool Register(ConfigNode n, string origin)
+        {
+            foreach (ConfigNode.Value v in n.values)
+                if (v.name != "name" && Array.IndexOf(SelectorKeys, v.name) < 0 && Array.IndexOf(ValueKeys, v.name) < 0)
+                    Warn(origin, "unknown key '" + v.name + "' (ignored)");
+
+            Override o = new Override();
+            string plume = n.GetValue("plume");
+            if (!string.IsNullOrEmpty(plume))
+            {
+                PlumeKind k;
+                if (TryParseKind(plume, out k)) o.kind = k;
+                else Warn(origin, "unknown plume '" + plume + "' (solid | kerolox | hydrolox | methalox | hypergolic | nuclear | none)");
+            }
+            o.sizeScale = Parse(n, "sizeScale");
+            o.densityScale = Parse(n, "densityScale");
+            o.trailScale = Parse(n, "trailScale");
+            o.visibility = Parse(n, "visibility");
+            o.waterFrac = Parse(n, "waterFrac");
+            o.dilution = Parse(n, "dilution");
+            o.chamberPressureMPa = Parse(n, "chamberPressure");
+            o.expansionRatio = Parse(n, "expansionRatio");
+            o.exitDiameter = Parse(n, "exitDiameter");
+            o.exitAngle = Parse(n, "exitAngle");
+            string nz = n.GetValue("nozzle");
+            if (!string.IsNullOrEmpty(nz))
+            {
+                try { o.nozzle = (NozzleType)Enum.Parse(typeof(NozzleType), nz.Trim(), true); }
+                catch { Warn(origin, "unknown nozzle '" + nz + "' (bell | conical | aerospike)"); }
+            }
+
+            string[] parts = n.GetValues("part");
+            string forKind = n.GetValue("forKind");
+            if (parts.Length > 0)
+            {
+                if (!string.IsNullOrEmpty(forKind)) Warn(origin, "'forKind' is ignored: the node has parts");
+                string engineId = n.GetValue("engineID");
+                foreach (string part in parts)
+                    Add(string.IsNullOrEmpty(engineId) ? byPart : byPartEngine, string.IsNullOrEmpty(engineId) ? PartKey(part) : PartKey(part) + "|" + engineId.Trim(), o);
+                return true;
+            }
+            if (string.IsNullOrEmpty(forKind)) { Warn(origin, "selects nothing: it needs a 'part' or a 'forKind'"); return false; }
+            PlumeKind kind;
+            if (!TryParseKind(forKind, out kind)) { Warn(origin, "unknown forKind '" + forKind + "'"); return false; }
+            if (o.kind.HasValue) { Warn(origin, "'plume' is ignored with forKind (it would turn every engine of the kind into another kind)"); o.kind = null; }
+            byKind[(int)kind].Add(o);
+            return true;
+        }
+
+        private static void Add(Dictionary<string, List<Override>> map, string key, Override o)
+        {
+            List<Override> list;
+            if (!map.TryGetValue(key, out list)) map[key] = list = new List<Override>();
+            list.Add(o);
         }
 
         private static float? Parse(ConfigNode n, string key)
@@ -191,6 +278,7 @@ namespace RaymarchedPlumeTrails
             float f;
             if (!string.IsNullOrEmpty(v) && float.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f))
                 return f;
+            if (!string.IsNullOrEmpty(v)) Debug.LogWarning("[PlumeTrails] RPT_ENGINE: '" + key + " = " + v + "' is not a number (ignored)");
             return null;
         }
 
@@ -198,6 +286,14 @@ namespace RaymarchedPlumeTrails
         {
             try { k = (PlumeKind)Enum.Parse(typeof(PlumeKind), s.Trim(), true); return true; }
             catch { k = PlumeKind.Kerolox; return false; }
+        }
+
+        private static bool ApplyAll(Dictionary<string, List<Override>> map, string key, EnginePlumeProfile p)
+        {
+            List<Override> list;
+            if (!map.TryGetValue(key, out list)) return false;
+            foreach (Override o in list) o.ApplyTo(p);
+            return true;
         }
 
         public static EnginePlumeProfile For(Part part, ModuleEngines engine)
@@ -211,22 +307,14 @@ namespace RaymarchedPlumeTrails
             p = Classify(engine);
             string lk = key.ToLowerInvariant();
             if (lk.Contains("aerospike") || lk.Contains("linearspike") || lk.Contains("plug")) p.nozzle = NozzleType.Aerospike;
-            Override o;
-            if (overrides.TryGetValue(key.Replace('_', '.'), out o))
-            {
-                if (o.kind.HasValue) p.kind = o.kind.Value;
-                if (o.sizeScale.HasValue) p.sizeScale = o.sizeScale.Value;
-                if (o.densityScale.HasValue) p.densityScale = o.densityScale.Value;
-                if (o.visibility.HasValue) p.visibilityMul = o.visibility.Value;
-                if (o.waterFrac.HasValue) p.waterFrac = o.waterFrac.Value;
-                if (o.dilution.HasValue) p.dilution = o.dilution.Value;
-                if (o.chamberPressureMPa.HasValue) p.chamberPressure = o.chamberPressureMPa.Value * 1e6f;
-                if (o.expansionRatio.HasValue) p.expansionRatio = o.expansionRatio.Value;
-                if (o.exitDiameter.HasValue) p.exitDiameter = o.exitDiameter.Value;
-                if (o.exitAngle.HasValue) p.exitHalfAngle = o.exitAngle.Value;
-                if (o.nozzle.HasValue) p.nozzle = o.nozzle.Value;
-                p.enabled = p.kind != PlumeKind.None;
-            }
+
+            // from the general to the specific: everything of the automatic kind, the part, that engine of the part
+            bool overridden = false;
+            foreach (Override o in byKind[(int)p.kind]) { o.ApplyTo(p); overridden = true; }
+            string partKey = PartKey(key);
+            overridden |= ApplyAll(byPart, partKey, p);
+            overridden |= ApplyAll(byPartEngine, partKey + "|" + (engine != null ? engine.engineID : ""), p);
+            if (overridden) p.enabled = p.kind != PlumeKind.None;
             cache[cacheKey] = p;
             return p;
         }

@@ -1,3 +1,8 @@
+**Settings window**
+- Three icons in the title bar: minimise to the title bar, maximise / restore, close
+- The advanced view is regrouped (Trail, Engine types, Engines, Sky & light, Effects, Quality, Developer); every setting has a plain explanation in the help line, a changed value is marked and has its own "reset", a setting locked by a config pack is greyed out
+- One card per engine type (smoke, width, life, spread, soot); debug views and dumps moved to the Developer tab
+- New: EVE's raymarched clouds cover smoke that is behind them (Sky & light); with Waterfall the smoke leaves as wide as the flame
 **1.1.0 test build 2**
 - Fix: side boosters leave their trail also on a rocket with a strong liquid core (they were dropped as "verniers")
 - Fix: Waterfall flames no longer stay invisible when the physical plume of an engine stops being drawn

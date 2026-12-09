@@ -372,8 +372,13 @@ namespace RaymarchedPlumeTrails
         // Waterfall (engine-flame mod): read the flame's real length and width. The smoke starts at WaterfallHandoff x the
         // flame length (so it continues from the flame instead of overlapping it); the haze wraps WaterfallHazeLength x it.
         public static bool WaterfallIntegration = true;
-        public static float WaterfallHandoff = 0.4f;
+        public static float WaterfallHandoff = 0.3f;
         public static float WaterfallHazeLength = 0.6f;
+        // the smoke is released at least this share of the flame's width wide (the flame is a bell: high up it is far wider than the nozzle, and a thin string of
+        // smoke in the middle of it looks stuck on). 0 = the nozzle's own size, as before.
+        public static float WaterfallHandoffWidth = 0.3f;
+        // EVE's raymarched clouds: smoke that is BEHIND a cloud is covered by it (clouds write no depth, so without this the smoke is laid over them). 0 = off.
+        public static float EveCloudOcclusion = 1f;
         // Volumetric explosions replace the stock blast effect (fireball + smoke cloud, size from the energy)
         // Physics mode: the smoke's release radius is matched to the flame's width (x this) so it continues the flame
         // Physical plumes: how far the exhaust may be diluted by entrained air and still count as visible smoke, as a
@@ -518,14 +523,60 @@ namespace RaymarchedPlumeTrails
                 default: return 0f;
             }
         }
-        // Art-directed persistence and spread of each atmospheric trail, relative to SRBs.
+        // How long each kind's trail stays (x "Stays for") and how wide it grows (x "Spread"), relative to a solid motor. Art-directed: a hydrogen engine leaves
+        // only vapour that is gone in seconds.
+        public static float TrailLifeSolid = 1f, TrailSpreadSolid = 1f;
+        public static float TrailLifeKerolox = 1f, TrailSpreadKerolox = 0.85f;
+        public static float TrailLifeHydrolox = 0.12f, TrailSpreadHydrolox = 0.65f;
+        public static float TrailLifeMethalox = 0.35f, TrailSpreadMethalox = 0.75f;
+        public static float TrailLifeHypergolic = 1f, TrailSpreadHypergolic = 1f;
+        public static float TrailLifeNuclear = 1f, TrailSpreadNuclear = 1f;
         public static float TrailPersistence(PlumeKind k)
         {
-            switch (k) { case PlumeKind.Hydrolox: return 0.12f; case PlumeKind.Methalox: return 0.35f; default: return 1f; }
+            switch (k)
+            {
+                case PlumeKind.Solid: return TrailLifeSolid;
+                case PlumeKind.Kerolox: return TrailLifeKerolox;
+                case PlumeKind.Hydrolox: return TrailLifeHydrolox;
+                case PlumeKind.Methalox: return TrailLifeMethalox;
+                case PlumeKind.Hypergolic: return TrailLifeHypergolic;
+                case PlumeKind.Nuclear: return TrailLifeNuclear;
+                default: return 1f;
+            }
         }
         public static float TrailSpread(PlumeKind k)
         {
-            switch (k) { case PlumeKind.Hydrolox: return 0.65f; case PlumeKind.Methalox: return 0.75f; case PlumeKind.Kerolox: return 0.85f; default: return 1f; }
+            switch (k)
+            {
+                case PlumeKind.Solid: return TrailSpreadSolid;
+                case PlumeKind.Kerolox: return TrailSpreadKerolox;
+                case PlumeKind.Hydrolox: return TrailSpreadHydrolox;
+                case PlumeKind.Methalox: return TrailSpreadMethalox;
+                case PlumeKind.Hypergolic: return TrailSpreadHypergolic;
+                case PlumeKind.Nuclear: return TrailSpreadNuclear;
+                default: return 1f;
+            }
+        }
+
+        // SOOT: how dark the smoke of each kind is where it leaves the engine (0 = white, 1 = black). RP-1 burns fuel-rich and leaves soot; hydrogen and methane none to
+        // speak of; the white smoke of a solid motor (alumina) is the look the trail was tuned on, so it stays at 0. The soot thins out with age as the air dilutes it, and
+        // the smoke goes on as the plain white-grey one.
+        public static float TrailSootSolid = 0f, TrailSootKerolox = 0.55f, TrailSootHydrolox = 0f;
+        public static float TrailSootMethalox = 0.08f, TrailSootHypergolic = 0.12f, TrailSootNuclear = 0f;
+        public static float TrailSootTime = 18f;            // s: the soot falls to 1/e of its first value in this time
+        public static float TrailSootDarkness = 0.8f;       // how dark full soot is: the smoke keeps 1 - this of its light
+        public static float TrailSoot(PlumeKind k)
+        {
+            switch (k)
+            {
+                case PlumeKind.Solid: return TrailSootSolid;
+                case PlumeKind.Kerolox: return TrailSootKerolox;
+                case PlumeKind.Hydrolox: return TrailSootHydrolox;
+                case PlumeKind.Methalox: return TrailSootMethalox;
+                case PlumeKind.Hypergolic: return TrailSootHypergolic;
+                case PlumeKind.Nuclear: return TrailSootNuclear;
+                default: return 0f;
+            }
         }
 
         public static float TrailSize(PlumeKind k)
@@ -545,7 +596,7 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailEndAltitude = 25f;      // km: the trail does not exist above this altitude (0 = no limit); below it the smoke thins out over the fade length
         public static float NewTrailFadeLength = 10f;       // km: the length over which the trail thins out before it ends
         public static float NewTrailFill = 0f;              // the inner fill: from this profile inward the smoke is solid (the noise shapes only the surface; 0 = off)
-        public static float NewTrailNoiseFreq = 0.004f;    // noise frequency (1/m) at the radius of 80 m: the lobes are about 1 / this wide
+        public static float NewTrailNoiseFreq = 0.005f;    // noise frequency (1/m) at the radius of 80 m: the lobes are about 1 / this wide
         public static float NewTrailShadowExt = 1.4f;       // how much of the extinction the light feels (self-shadow depth)
         public static float NewTrailLightReach = 1.2f;      // the length of the light march (in radii)
         public static float NewTrailSkyOcc = 0.8f;          // how much the smoke above blocks the sky light (dark undersides)
@@ -554,6 +605,7 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailLod = 1f;                // level of detail: the trail uses every 2nd node beyond 1 km and every 4th beyond 3 km from the camera (x the distances; 0 = off)
         public static bool NewTrailMergeNozzles = true;     // close nozzles pointing the same way hand over to one common column; off = every nozzle keeps its own trail
         public static float NewTrailJetPush = 1f;          // how hard the jet of a nozzle throws the fresh smoke on: 1 = by the jet law (TrailJet: it also widens it), 0 = it stays where it is born
+        public static float NewTrailWind = 2.0f;              // m/s: winds that differ with the altitude bend the old smoke (0 = off)
         public static float NewTrailRise = 0.5f;             // m/s: how fast the heat lifts the smoke at first (it slows down with the age)
         public static float NewTrailLively = 1.4f;           // x the wander of the column, and how fast it moves on (0 = frozen where it was laid)
         public static float NewTrailWobble = 0.3f;           // how much the width wanders and the column meanders (0 = a straight machined cone)

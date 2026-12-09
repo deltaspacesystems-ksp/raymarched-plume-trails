@@ -13,9 +13,8 @@ namespace RaymarchedPlumeTrails
     internal static class TrailShadowMaps
     {
         private const int Cascades = 3;
-        private const int Res = 256;
         private const int MapPass = 3;                                           // "TrailShadowMap" in TrailCapsules.shader
-        private static readonly float[] Half = { 300f, 1500f, 8000f };          // half extent of each cascade in metres (texels of 2.3 m, 12 m, 62 m)
+        private static readonly float[] Half = { 300f, 1500f, 8000f };          // half extent of each cascade in metres; the texel is 2 x half / resolution (resolution: the quality preset, SmokeQuality)
 
         private static readonly RenderTexture[] maps = new RenderTexture[Cascades];
         private static readonly int[] mapIds = { Shader.PropertyToID("_TrSm0"), Shader.PropertyToID("_TrSm1"), Shader.PropertyToID("_TrSm2") };
@@ -28,7 +27,8 @@ namespace RaymarchedPlumeTrails
         private static readonly int eyId = Shader.PropertyToID("_TrSmEy");
         private static readonly int ezId = Shader.PropertyToID("_TrSmEz");
         private static CommandBuffer cb;
-        private static bool failed, logged;
+        private static bool failed;
+        private static int loggedRes;
 
         // builds the maps for this frame (or switches them off: the shaders then fall back to their own marching)
         public static void Build(Camera cam, Vector3 toSun)
@@ -58,11 +58,12 @@ namespace RaymarchedPlumeTrails
             }
             if (material.passCount <= MapPass) { failed = true; Debug.LogError("[PlumeTrails] the trail shader has no shadow map pass: rebuild the AssetBundle"); return false; }
 
+            int res = SmokeQuality.Current.shadowMapRes;
             for (int k = 0; k < Cascades; k++)
             {
-                if (maps[k] != null && maps[k].IsCreated()) continue;
-                if (maps[k] != null) Object.Destroy(maps[k]);
-                maps[k] = new RenderTexture(Res, Res, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear)
+                if (maps[k] != null && maps[k].IsCreated() && maps[k].width == res) continue;
+                if (maps[k] != null) { maps[k].Release(); Object.Destroy(maps[k]); }      // the preset changed the resolution (or the device lost the map)
+                maps[k] = new RenderTexture(res, res, 0, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear)
                 {
                     name = "RaymarchedPlumeTrails shadow map " + k,
                     filterMode = FilterMode.Point,
@@ -91,10 +92,10 @@ namespace RaymarchedPlumeTrails
             for (int k = 0; k < Cascades; k++)
             {
                 // the centre snaps to the texel grid (the map does not shimmer when the camera moves)
-                float texel = 2f * Half[k] / Res;
+                float texel = 2f * Half[k] / res;
                 float u = Mathf.Floor(cu / texel + 0.5f) * texel;
                 float v = Mathf.Floor(cv / texel + 0.5f) * texel;
-                Vector4 cur = new Vector4(u - cu, v - cv, Half[k], Res);
+                Vector4 cur = new Vector4(u - cu, v - cv, Half[k], res);
                 Shader.SetGlobalVector(centreIds[k], cur);
                 Shader.SetGlobalTexture(mapIds[k], maps[k]);
                 cb.SetRenderTarget(maps[k]);
@@ -103,16 +104,17 @@ namespace RaymarchedPlumeTrails
                 cb.DrawProcedural(Matrix4x4.identity, material, MapPass, MeshTopology.Triangles, 6, count, block);
             }
             Graphics.ExecuteCommandBuffer(cb);
-            if (!logged)
+            if (res != loggedRes)
             {
-                logged = true;
-                Debug.Log(string.Format("[PlumeTrails] shadow maps: {0} cascades of {1}x{1}, half extents {2:F0}/{3:F0}/{4:F0} m, {5} segments", Cascades, Res, Half[0], Half[1], Half[2], count));
+                loggedRes = res;
+                Debug.Log(string.Format("[PlumeTrails] shadow maps: {0} cascades of {1}x{1}, half extents {2:F0}/{3:F0}/{4:F0} m (texels {5:F1}/{6:F1}/{7:F1} m), {8} segments",
+                    Cascades, res, Half[0], Half[1], Half[2], 2f * Half[0] / res, 2f * Half[1] / res, 2f * Half[2] / res, count));
             }
             return true;
         }
 
         // the shaders were reloaded: what failed with the old ones gets another try
-        public static void Retry() { failed = false; logged = false; }
+        public static void Retry() { failed = false; loggedRes = 0; }
 
         public static void Release()
         {

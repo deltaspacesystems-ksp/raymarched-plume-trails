@@ -26,6 +26,7 @@ namespace RaymarchedPlumeTrails
             public Vector3? smoothedForward;
             // The jet's offset from the nozzle, low-passed; reset when emission stops so the next burn starts from where the jet is, not from a stale vector.
             public Vector3? smoothedJetOffset;
+            public Quaternion? lastRotation;    // of the vessel, when the two vectors above were last filtered
         }
 
         // Thrust transforms carry SAS's constant gimbal corrections. The spawn point sits metres along that vector, so a tiny angle becomes a metre of lateral swing:
@@ -321,6 +322,17 @@ namespace RaymarchedPlumeTrails
             EngineClusterUtils.GroupLook(groupSamples, out lookSize, out lookDensity, out steamShare, out exhaustWater, out visDilution);
             float emitDensity = EmissionForThrust(groupThrust) * EmissionForAtmosphere(vessel) * lookDensity;
 
+            // The filtered vectors turn with the rocket: the filters damp gimbal jitter, they must not lag its rotation (filtered in the world frame, a spin of
+            // 180 deg/s left the start of the smoke 19 degrees behind the nozzle).
+            Quaternion rotation = vessel.transform.rotation;
+            if (g.lastRotation.HasValue)
+            {
+                Quaternion turned = rotation * Quaternion.Inverse(g.lastRotation.Value);
+                if (g.smoothedForward.HasValue) g.smoothedForward = turned * g.smoothedForward.Value;
+                if (g.smoothedJetOffset.HasValue) g.smoothedJetOffset = turned * g.smoothedJetOffset.Value;
+            }
+            g.lastRotation = rotation;
+
             Vector3 rawForward = EngineClusterUtils.ComputeAverageForward(groupSamples);
             Vector3 avgForward = g.smoothedForward.HasValue
                 ? Vector3.Slerp(g.smoothedForward.Value, rawForward, 1f - Mathf.Exp(-dt * SpawnForwardSmoothRate))
@@ -362,7 +374,9 @@ namespace RaymarchedPlumeTrails
                 standoff = Mathf.Min(clearanceLimit, desiredStandoff) - 0.25f * blendWidth * blend * blend;
             }
             bool trailNearSurface = standoff < desiredStandoff;
-            Vector3 spawnPos = centroid + offsetDir * standoff;
+            // the flame is straight along the nozzle axis, only what lies beyond it bends with the air: the smoke then starts at the end of the flame, not beside it
+            float straight = Mathf.Min(flameHandoff, standoff);
+            Vector3 spawnPos = centroid + avgForward * straight + offsetDir * (standoff - straight);
 
             // The nozzle-size factor follows the engines that are firing right now, so it jumps whenever one stops or a booster burns out; it is eased so the tip does not pop.
             float targetFactor = EngineClusterUtils.NozzleSizeFactor(groupSamples, g.partIds.Count) * lookSize;
@@ -410,6 +424,11 @@ namespace RaymarchedPlumeTrails
                 float r = PhysicalJetRadius(spawnPos, ve, Mathf.Max(standoff, 3f), thrustN / ve, lookSize);
                 if (r > 0.05f) currentRadius = r;
             }
+
+            // WATERFALL: where the smoke takes over, it is as wide as the flame is there (high up the flame is a wide bell, far wider than the nozzle), capped so that
+            // one oversized effect box cannot make a giant column
+            if (g.smoothFlameW > 0f && SmokeTuning.WaterfallHandoffWidth > 0f)
+                currentRadius = Mathf.Max(currentRadius, Mathf.Min(0.5f * g.smoothFlameW * SmokeTuning.WaterfallHandoffWidth, 0.5f * SmokeTuning.NewTrailMaxRadius));
 
             if (!SmokeTuning.NewTrail) return;
             float groundEase = surfDist > 0f
@@ -493,7 +512,7 @@ namespace RaymarchedPlumeTrails
             {
                 EngineSample nozzle = groupSamples[si];
                 int nozzleKey;
-                float density = SmokeTuning.TrailDensity(nozzle.kind);
+                float density = nozzle.TrailDensity;
                 if (density < 0.02f)
                 {
                     if (g.nozzleKeys.TryGetValue(nozzle.nozzleId, out nozzleKey))

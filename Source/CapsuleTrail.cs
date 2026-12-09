@@ -18,7 +18,7 @@ namespace RaymarchedPlumeTrails
         // cone (at 1.3 the edge of the capsule was the edge of the smoke: straight, "cut" sides)
         public const float Inflate = 1.6f;           // 64 blocks x 8 chunks x 8 segments (the shader keeps a 64 bit mask of blocks)
         internal enum TrailPhase { Independent, Nozzle, Group }
-        private struct Node { public Vector3d rel; public float r0; public float t; public float dens; public int chain; public Vector3d jetDir; public TrailJet jet; public float jetPush; public PlumeKind kind; public TrailPhase phase; public float expansionScale; public float window; public float enclose; }
+        private struct Node { public Vector3d rel; public float r0; public float t; public float dens; public int chain; public Vector3d jetDir; public TrailJet jet; public float jetPush; public PlumeKind kind; public TrailPhase phase; public float expansionScale; public float window; public float enclose; public Vector3 wind; public float shear; }
 
         // how the smoke leaves its nozzle: the direction (world) and the jet that carries it on (see TrailJet); push scales the jet (0 = the smoke stays where it is born)
         // window (s): a strand of one nozzle in a group is drawn up to this age, the common column of a group from this age on (0 for a lone nozzle);
@@ -46,7 +46,8 @@ namespace RaymarchedPlumeTrails
         {
             public bool valid;
             public Vector3 position;
-            public float radius, fade;
+            public float radius, fade, thin, firm;      // thin: x density, firm: 1 = the crisp edge, toward 0 = blurred (smoke that the wind has pulled apart)
+            public float soot;                          // 0 = white smoke, 1 = black: what the engine type leaves, thinning out with age (SootAt)
             public Vector4 motion;
         }
         private EvaluatedNode[] evaluatedNodes = new EvaluatedNode[0];
@@ -55,6 +56,8 @@ namespace RaymarchedPlumeTrails
         private static int CompareNodes(Node a, Node b) { int c = a.chain.CompareTo(b.chain); return c != 0 ? c : a.t.CompareTo(b.t); }
         private static readonly System.Comparison<Node> nodeOrder = CompareNodes;
         private CelestialBody body;
+        private readonly Vector4[] sunByHeight = new Vector4[8];      // the size of _TrSunH in the shader
+        private Vector4 dusk;
         private Vector3d anchor;                          // the origin of the trail frame, body-fixed
         private bool haveAnchor;
         private int nextChain = 1;
@@ -177,6 +180,8 @@ namespace RaymarchedPlumeTrails
             Node sample = new Node
             {
                 rel = rel,
+                wind = body.atmosphere ? WindAt(rel) * Mathf.Clamp01((float)((body.atmosphereDepth - (rel.magnitude - body.Radius)) / (0.3 * body.atmosphereDepth))) : Vector3.zero,
+                shear = !body.atmosphere ? 0f : 0.35f + 1.3f * Smooth1D((float)(rel.magnitude / 170.0), 41),      // how fast this stretch comes apart: turbulence is patchy
                 r0 = startRadius > 0f ? startRadius : StartRadius(radius),
                 t = now,
                 dens = density,
@@ -369,12 +374,40 @@ namespace RaymarchedPlumeTrails
             return d * (0.22f * w * radius * grow * SmokeTuning.NewTrailLively);
         }
 
+        // WIND IN LAYERS (the idea of the wind drift of KSA): horizontal, its direction and strength change with the altitude, so a climbing trail is sheared into
+        // zig-zags as it ages. A function of the birth place only; the result is in units of the wind speed setting.
+        private const double WindLayer = 450.0;
+        private static Vector3 WindAt(Vector3d rel)
+        {
+            Vector3d up = rel.normalized;
+            float x = (float)(rel.magnitude / WindLayer);
+            Vector3d v = new Vector3d(Smooth1D(x, 31) - 0.5f, Smooth1D(x, 32) - 0.5f, Smooth1D(x, 33) - 0.5f) * 2.0;
+            return (Vector3)(v - up * Vector3d.Dot(v, up));
+        }
+
+        // how far a wind of the set speed has blown by this age: nothing for the first 5 s (the fresh exhaust has its own motion), then it eases into the full speed
+        private static float WindRun(float age)
+        {
+            float t = Mathf.Max(age - 5f, 0f);
+            return SmokeTuning.NewTrailWind * t * t / (t + 10f);
+        }
+        private static Vector3 WindOffset(Node n, float age) { return n.wind * WindRun(age); }
+
+        // THE WIND TAKES THE TRAIL APART (the idea of KSA: smoke dissolves as it drifts, measured against its own width). loose = the run of the wind in widths of the
+        // smoke, faster where the layer is stronger and more turbulent; every stretch comes apart with age, even in a calm layer. From it: x radius,
+        // x density, firmness of the edge, x fade. Spread wide and see-through, hardly eroded: eating it with the noise cut it into tufts. loose 0 changes nothing.
+        private static Vector4 Disperse(float loose)
+        {
+            float wide = 1f + 1.5f * loose / (1f + 0.4f * loose);
+            return new Vector4(wide, 1f / (wide * wide), 1f / (1f + 0.9f * loose), 1f - 0.06f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, 4f, loose)));
+        }
+
         // THE THROWN SMOKE: the jet of its nozzle carries it on and slows as it takes in air (see TrailJet: the same law widens it), then its heat lifts it slowly.
         // Added to the position of a node, in the frame of the body.
         private static Vector3 Drift(Node n, float age)
         {
-            Vector3 d = Vector3.zero;
-            if (n.jetPush > 0f) d = (Vector3)n.jetDir * (n.jet.Travel(age) * n.jetPush);
+            Vector3 d = WindOffset(n, age);
+            if (n.jetPush > 0f) d += (Vector3)n.jetDir * (n.jet.Travel(age) * n.jetPush);
             float rise = SmokeTuning.NewTrailRise;
             if (rise > 0f)
             {
@@ -385,6 +418,12 @@ namespace RaymarchedPlumeTrails
         }
 
         private static float LifeOf(Node node) { return Mathf.Max(SmokeTuning.NewTrailLife * SmokeTuning.TrailPersistence(node.kind), 3f); }
+
+        // the soot of a kind's smoke at an age: full where it leaves the engine, diluted by the air as it ages
+        private static float SootAt(PlumeKind kind, float age)
+        {
+            return SmokeTuning.TrailSoot(kind) * Mathf.Exp(-age / Mathf.Max(SmokeTuning.TrailSootTime, 1f));
+        }
 
         private static float FadeAt(Node node, float age)
         {
@@ -422,8 +461,12 @@ namespace RaymarchedPlumeTrails
             value.valid = true;
             Vector3 drift = Drift(node, age) + Wander(node.t, age, radius);
             value.position = (Vector3)(node.rel - anchor) + drift;
-            value.radius = radius * WidthK(node.t);
-            value.fade = FadeAt(node, age);
+            Vector4 apart = Disperse(Mathf.Max(WindRun(age) * (0.45f + node.wind.magnitude) * node.shear / Mathf.Max(2.2f * radius, 1f) - 0.2f, 0f));      // - 0.2: the fresh column stays as it is
+            value.radius = radius * WidthK(node.t) * apart.x;
+            value.thin = apart.y;
+            value.firm = apart.z;
+            value.fade = FadeAt(node, age) * apart.w;
+            value.soot = SootAt(node.kind, age);
             value.motion = PackMotion(useMotion ? RadiusAt(node, Mathf.Max(age - dt, 0f)) / Mathf.Max(radius, 0.01f) : 1f);
             evaluatedNodes[index] = value;
             return value;
@@ -437,6 +480,9 @@ namespace RaymarchedPlumeTrails
             n.position = Vector3.Lerp(a.position, b.position, u);
             n.radius = Mathf.Lerp(a.radius, b.radius, u);
             n.fade = Mathf.Lerp(a.fade, b.fade, u);
+            n.thin = Mathf.Lerp(a.thin, b.thin, u);
+            n.firm = Mathf.Lerp(a.firm, b.firm, u);
+            n.soot = Mathf.Lerp(a.soot, b.soot, u);
             n.motion = Vector4.Lerp(a.motion, b.motion, u);
             return n;
         }
@@ -505,8 +551,8 @@ namespace RaymarchedPlumeTrails
             if (evaluatedNodes.Length < n) evaluatedNodes = new EvaluatedNode[Mathf.NextPowerOfTwo(n)];
             System.Array.Clear(evaluatedNodes, 0, n);
             float dt = Mathf.Max(Time.deltaTime, 0.005f);
-            bool useMotion = SmokeTuning.TemporalUpscale && !SmokeTuning.TrailCostDebug &&
-                SmokeQuality.Current.renderScale < 0.999f && SystemInfo.supportedRenderTargetCount >= 2;
+            // (every preset: Ultra and High go below full resolution when the smoke is close, and the temporal upscale then needs the motion of the smoke)
+            bool useMotion = SmokeTuning.TemporalUpscale && !SmokeTuning.TrailCostDebug && SystemInfo.supportedRenderTargetCount >= 2;
             int frame = Time.frameCount;
             geometry.Begin();
             TrailDump.BeginFrame();
@@ -522,7 +568,9 @@ namespace RaymarchedPlumeTrails
                 if (lodK > 0f && now - b.t > 2f && i + 1 < n && renderNodes[i + 1].chain == b.chain && prevOfChain.TryGetValue(b.chain, out pi))
                 {
                     Node a0 = renderNodes[pi], c0 = renderNodes[i + 1];
-                    Vector3d ab0 = b.rel - a0.rel, ac0 = c0.rel - a0.rel;
+                    // with the wind: without it the corners of the zig-zag would be cut off
+                    Vector3 wa = WindOffset(a0, now - a0.t);
+                    Vector3d ab0 = b.rel - a0.rel + (Vector3d)(WindOffset(b, now - b.t) - wa), ac0 = c0.rel - a0.rel + (Vector3d)(WindOffset(c0, now - c0.t) - wa);
                     double h0 = ac0.sqrMagnitude > 1e-8 ? System.Math.Max(0.0, System.Math.Min(1.0, Vector3d.Dot(ab0, ac0) / ac0.sqrMagnitude)) : 0.0;
                     double error = (ab0 - ac0 * h0).magnitude;
                     float rb0 = RadiusAt(b, now - b.t);
@@ -553,8 +601,8 @@ namespace RaymarchedPlumeTrails
                         TrailDump.Segment("body", b.chain, b.phase.ToString(), now - older.t, now - b.t, a.position, a.radius, end.position, end.radius, a.fade, end.fade, 0.5f * (older.dens + b.dens));
                     if (a.fade > 0f || end.fade > 0f)
                         geometry.Add(a.position, a.radius, end.position, end.radius,
-                            new Vector4(a.fade, end.fade, 0.5f * (older.dens + b.dens), 1f),
-                            TrailGpuGeometry.ColdSmoke, a.motion, end.motion);
+                            new Vector4(a.fade, end.fade, 0.5f * (older.dens + b.dens), 0.5f * (a.firm + end.firm)),
+                            new Vector4(0f, 0f, a.thin, end.thin), new Vector4(a.soot, end.soot, 0f, 0f), a.motion, end.motion);
                 }
                 prevOfChain[b.chain] = i;
             }
@@ -572,8 +620,8 @@ namespace RaymarchedPlumeTrails
                     TrailDump.Segment("link", kv.Key, renderNodes[li].phase.ToString(), now - renderNodes[li].t, 0f, last.position, last.radius, tip, tipRadius, last.fade, 1f, 0.5f * (renderNodes[li].dens + h.dens));
                 // A zero-length capsule shows the first emission as a sphere.
                 geometry.Add(last.position, last.radius, tip, tipRadius,
-                    new Vector4(last.fade, 1f, 0.5f * (renderNodes[li].dens + h.dens), 1f),
-                    TrailGpuGeometry.ColdSmoke, last.motion, h.MotionAt(tipRadius, h.renderedTipRadius, frame));
+                    new Vector4(last.fade, 1f, 0.5f * (renderNodes[li].dens + h.dens), 0.5f * (last.firm + 1f)),
+                    new Vector4(0f, 0f, last.thin, 1f), new Vector4(last.soot, SootAt(renderNodes[li].kind, 0f), 0f, 0f), last.motion, h.MotionAt(tipRadius, h.renderedTipRadius, frame));
                 for (int k = 0; k + 1 < h.n; k++)
                 {
                     float f0 = k / (float)(h.n - 1), f1 = (k + 1) / (float)(h.n - 1);
@@ -586,7 +634,7 @@ namespace RaymarchedPlumeTrails
                     if (TrailDump.Collecting)
                         TrailDump.Segment("root", kv.Key, "Head", 0f, 0f, p0, r0s, p1, r1s, JetDensity(f0, h.flame), JetDensity(f1, h.flame), h.dens);
                     geometry.Add(p0, r0s, p1, r1s, new Vector4(1f, 1f, h.dens, 1f),
-                        new Vector4(Heat(f0), Heat(f1), JetDensity(f0, h.flame), JetDensity(f1, h.flame)),
+                        new Vector4(Heat(f0), Heat(f1), JetDensity(f0, h.flame), JetDensity(f1, h.flame)), Vector4.zero,      // the hot gas of the root has no soot yet: it glows
                         h.MotionAt(r0s, oldRadius0, frame), h.MotionAt(r1s, oldRadius1, frame));
                 }
                 if (useMotion) h.Remember(frame, tipRadius);
@@ -631,12 +679,27 @@ namespace RaymarchedPlumeTrails
             {
                 lookStamp = now + 0.5f;
                 SmokeTuning.Apply(lookBlock);
+                Color sunBase = lookBlock.GetColor("_SunlitColor");
                 ScattererSun.ApplyAt(lookBlock, ctrW);
                 lookSky = lookBlock.GetColor("_AmbientSkyColor"); lookGnd = lookBlock.GetColor("_AmbientGroundColor");
                 lookShadow = lookBlock.GetColor("_ShadowColor"); lookSun = lookBlock.GetColor("_SunlitColor");
                 // the tint of the light (Scatterer's sun at a low sun, the sky and the ground) is kept only in part: under a cloud deck the smoke is nearly neutral, and the full
                 // tint made the whole plume yellow. The luminance stays (only the hue is pulled toward grey).
                 lookSunRaw = lookSun;
+                // TWILIGHT BY HEIGHT: the colour of the sun at 8 heights over the trail. With a high sun every entry is the one colour of the trail (the day look is
+                // unchanged); as the sun gets low the entries take their own colour: red low down, pale high up.
+                Vector4 sv = Shader.GetGlobalVector("_SmokeSunDir");
+                Vector3 toSun = new Vector3(sv.x, sv.y, sv.z).normalized;
+                Vector3 upW = (ctrW - (Vector3)body.position).normalized;
+                float low = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.1f, 0.35f, Vector3.Dot(upW, toSun)));
+                float duskTop = Mathf.Max((float)body.atmosphereDepth * 0.6f, 1000f);
+                for (int i = 0; i < sunByHeight.Length; i++)
+                {
+                    float share = i / (float)(sunByHeight.Length - 1);
+                    Color tint = ScattererSun.TintAt((Vector3)body.position + upW * ((float)body.Radius + duskTop * share * share));
+                    sunByHeight[i] = Color.Lerp(lookSunRaw, sunBase * tint, low);
+                }
+                dusk = new Vector4(toSun.sqrMagnitude > 0.5f ? 1f : 0f, 1f / duskTop, 0f, 0f);
                 float k = Mathf.Clamp01(SmokeTuning.NewTrailTint);
                 lookSun = Neutral(lookSun, k); lookShadow = Neutral(lookShadow, k); lookSky = Neutral(lookSky, k); lookGnd = Neutral(lookGnd, k);
             }
@@ -649,6 +712,7 @@ namespace RaymarchedPlumeTrails
             mb.SetVector("_TrLook", new Vector4(extinctionGain, SmokeTuning.NewTrailErosion, SmokeTuning.NewTrailSharpness, SmokeTuning.NewTrailNoiseFreq));
             mb.SetFloat("_TrShadowOn", SmokeTuning.NewTrailShadow ? 1f : 0f);
             SmokeQuality.Profile quality = SmokeQuality.Current;
+            mb.SetFloat("_TrSootDark", SmokeTuning.TrailSootDarkness);
             mb.SetVector("_TrQuality", new Vector4(Mathf.Round(500f * quality.marchScale), quality.lightNear, quality.lightFull, quality.marchScale < 0.8f ? 4f : 2f));
             mb.SetFloat("_TrLod", Mathf.Max(SmokeTuning.NewTrailLod, 0f));
             mb.SetFloat("_TrLightReuseT", SmokeTuning.NewTrailLightEverySample ? 0.1f : 1.01f);
@@ -659,6 +723,8 @@ namespace RaymarchedPlumeTrails
             mb.SetFloat("_TrLightRayCulling", SmokeTuning.TrailLightRayCulling ? 1f : 0f);
             mb.SetFloat("_TrDepthSlices", SmokeTuning.TrailDepthSlices ? 1f : 0f);
             mb.SetColor("_TrSunRaw", lookSunRaw);
+            mb.SetVectorArray("_TrSunH", sunByHeight);
+            mb.SetVector("_TrDusk", dusk);
             mb.SetVector("_TrLook6", new Vector4(SmokeTuning.NewTrailFill, 0.5f, SmokeTuning.NewTrailLightSoft, SmokeTuning.NewTrailSoftDensity ? 1f : 0f));      // y: the noise moves the edge of the fill (no straight band)
             mb.SetVector("_TrLook5", new Vector4(SmokeTuning.NewTrailSilver, SmokeTuning.NewTrailDetail, SmokeTuning.NewTrailPowder ? SmokeTuning.NewTrailDust : 0f, SmokeTuning.NewTrailRoundLobes));
             // KSP does not expose one shared atmospheric LUT for all render setups.
