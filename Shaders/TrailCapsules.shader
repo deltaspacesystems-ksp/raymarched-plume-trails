@@ -26,6 +26,14 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
         // fraction in the shell, w = fraction * 0.5 clamped to lightVolumeZClamp. _TrEveMap still flips the axes (developer check; 0 = the found mapping).
         // ======================================================================================================================================================
         CGINCLUDE
+        // The capsule payload _TrSeg: TR_SEG_STRIDE float4 per segment (the C# side: TrailGpuGeometry), read as
+        //   + 0  A      xyz = the first end, w = its radius
+        //   + 1  B      xyz = the second end, w = its radius
+        //   + 2  M      (fade at A, fade at B, density, firmness of the edge)
+        //   + 3  H      (heat at A, heat at B, density multiplier at A, at B)      heat: the hot exhaust next to the nozzle
+        //   + 4  K      (soot at A, soot at B, -, -)                                   soot: 0 = white smoke, 1 = black (what the engine type leaves)
+        #define TR_SEG_STRIDE 5
+
         // Enumerate the intersected blocks in the same order as the full scan.
         int PopBlock(inout uint2 mask)
         {
@@ -267,7 +275,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _SmokeSunDir;
             float4 _SmokeUpDir;
 
-            StructuredBuffer<float4> _TrSeg;       // 4 per segment: (a.xyz, ra), (b.xyz, rb), (fadeA, fadeB, density, growth), (heatA, heatB, density multiplier at A, at B)
+            StructuredBuffer<float4> _TrSeg;       // TR_SEG_STRIDE per segment: see the layout at the top
             StructuredBuffer<float4> _TrMotion;  // two endpoint records per segment: old minus current position, old radius ratio
             float _TrMotionEnabled;
             StructuredBuffer<float4> _TrChunk;     // bounding spheres of 8 segments
@@ -280,6 +288,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _TrAmbSky, _TrAmbGnd, _TrSunC, _TrShadowC;
             float4 _TrLook3;                       // x = inflation of the capsules (the bulges of the billows reach out of the capsule), y = amplitude of the billows, z = frequency of the billows relative to the erosion noise
             float4 _TrSunRaw;                      // the colour of the sun at the smoke, WITH its tint (the light that shines THROUGH the smoke keeps it: warm at a low sun)
+            float4 _TrDusk;                        // x = 1: day and sun colour per point (by height), y = 1 / top height of _TrSunH
+            float4 _TrSunH[8];                     // _TrSunRaw at the heights top * (i/7)^2
             float4 _TrLook5;                       // x = gain of the light that shines through the thin parts of the smoke (silver lining), unclamped
             float4 _TrAerial;                      // inverse haze distance, strength, inverse scale height, body radius
             float4 _TrHaze;                        // rgb = colour of the haze (the sky at the horizon)
@@ -359,7 +369,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             // where the material at a point was ONE FRAME AGO relative to now (the radius of the capsules grows: the point moved outward with it), for the motion vectors of the
             // temporal upscaling; set by Profile, read right after the main density call
             static float3 gPrevDisp;
+            static float gFirm;                    // how crisp the smoke at the point is (1; less where the wind has pulled it apart), set by Profile
             static float gHeat;                    // the heat at the point (the hot exhaust next to the nozzle glows), set by Profile like gPrevDisp
+            static float gSoot;                    // the soot at the point (0 = white smoke, 1 = black), set by Profile like gHeat
+            float _TrSootDark;                     // how dark full soot is: the smoke keeps 1 - this of its light (SmokeTuning.TrailSootDarkness)
 
             bool LightRayTouchesBlock(float3 offset, float3 direction, float reach, float radiusSquared)
             {
@@ -422,8 +435,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float prof = 0.0, sumW = 0.0, sumWr = 0.0, sumP = 0.0;
                 float3 sumWd = float3(0.0, 0.0, 0.0);
                 gPrevDisp = float3(0.0, 0.0, 0.0);
-                gHeat = 0.0;
-                float sumWh = 0.0;
+                gHeat = 0.0; gSoot = 0.0;
+                float sumWh = 0.0, sumWf = 0.0, sumWs = 0.0;
+                gFirm = 1.0;
                 gap = 1e9; radius = 0.0;
                 float closestSurface = 1e9;
                 samplingRadius = 0.0;
@@ -431,7 +445,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 {
                     for (int s2 = 0; s2 < _TrSegCount; s2++)
                     {
-                        float4 A = _TrSeg[s2 * 4], B = _TrSeg[s2 * 4 + 1], M = _TrSeg[s2 * 4 + 2];
+                        float4 A = _TrSeg[s2 * TR_SEG_STRIDE], B = _TrSeg[s2 * TR_SEG_STRIDE + 1], M = _TrSeg[s2 * TR_SEG_STRIDE + 2];
                         if (max(M.x, M.y) <= 0.0) continue;
                         float3 ab = B.xyz - A.xyz; float l2 = dot(ab, ab); float3 pa = p - A.xyz;
                         float h = l2 > 1e-6 ? saturate(dot(pa, ab) / l2) : (B.w > A.w ? 1.0 : 0.0); float3 q = pa - ab * h;
@@ -460,7 +474,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         for (int s = c * 8; s < c * 8 + 8 && s < _TrSegCount; s++)
                         {
                             if (_TrCostView > 0.5) gCandidateTests++;
-                            float4 A = _TrSeg[s * 4], B = _TrSeg[s * 4 + 1], M = _TrSeg[s * 4 + 2];
+                            float4 A = _TrSeg[s * TR_SEG_STRIDE], B = _TrSeg[s * TR_SEG_STRIDE + 1], M = _TrSeg[s * TR_SEG_STRIDE + 2];
                             if (max(M.x, M.y) <= 0.0) continue;
                             float3 ab = B.xyz - A.xyz;
                             float l2 = dot(ab, ab);
@@ -514,11 +528,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float fade = lerp(M.x, M.y, h);
                             float pr = (1.0 - nd) * fade;
                             if (pr <= 0.0) continue;
-                            float4 H = _TrSeg[s * 4 + 3];
+                            float4 H = _TrSeg[s * TR_SEG_STRIDE + 3];
                             float weight = pr;
                             float w = weight * M.z * lerp(H.z, H.w, h) * _TrLook.x / r;      // the density of this capsule: constant column of smoke / radius
                             prof = MergeProfile(prof, pr);
-                            sumP += weight; sumW += w; sumWr += w * r;
+                            sumP += weight; sumW += w; sumWr += w * r; sumWf += w * M.w;
                             [branch] if (axisMotionWeight >= 0.0)
                             {
                                 float4 ma = _TrMotion[s * 2], mb = _TrMotion[s * 2 + 1];
@@ -526,13 +540,19 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                                 float3 axisShift = lerp(ma.xyz, mb.xyz, h) * axisMotionWeight;
                                 sumWd += w * (axisShift + q * (radiusRatio - 1.0));
                             }
-                            if (viewRay) sumWh += w * lerp(H.x, H.y, h);
+                            if (viewRay)
+                            {
+                                float4 K = _TrSeg[s * TR_SEG_STRIDE + 4];
+                                sumWh += w * lerp(H.x, H.y, h);
+                                sumWs += w * lerp(K.x, K.y, h);
+                            }
                         }
                     }
                 }
                 radius = sumW > 0.0 ? sumWr / sumW : radius;
-                if (viewRay && sumW > 0.0) { gPrevDisp = sumWd / sumW; gHeat = sumWh / sumW; }
+                if (viewRay && sumW > 0.0) { gPrevDisp = sumWd / sumW; gHeat = sumWh / sumW; gSoot = sumWs / sumW; }
                 dmul = sumP > 0.0 ? sumW / sumP : 0.0;
+                if (sumW > 0.0) gFirm = sumWf / sumW;
                 return prof;
             }
 
@@ -588,6 +608,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float ero = _TrLook.y * lerp(0.3, 1.0, smoothstep(0.0, 11.0, radius));
                 bool softLaw = _TrLook6.w > 0.5;          // the soft density law of build 12 (off = the classic one: the density control is the extinction, a firm edge)
                 if (softLaw) ero *= lerp(1.0, 0.48, interior);
+                ero = lerp(ero * 0.85, ero, gFirm);      // pulled apart by the wind: a wide veil, the noise bites less (else it shrank to separate tufts)
                 float hd = n * ero + (1.0 - ero);
                 float eroded = hd - (1.0 - shape);
                 noiseProf = eroded;
@@ -597,6 +618,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // the LIGHT feels a softer edge than the eye: with a sharp edge the self-shadow turns binary (full light / full shadow with a crisp border) and the
                 // sunlit lobes read as flat plates torn like paper, most of all looking toward the sun; a soft edge for the light march gives a penumbra
                 float sharpEff = (lite && _TrLook6.z > 0.0) ? min(_TrLook.z, _TrLook6.z) : _TrLook.z;
+                sharpEff = lerp(min(sharpEff, 0.5), sharpEff, gFirm);            // ... and the edge turns hazy
                 // A gradual density ramp lets sight rays cross the wispy edge before
                 // they reach the body of the smoke. High sharpness still keeps detail.
                 float feather = lerp(0.98, 0.60, saturate(sharpEff));
@@ -630,6 +652,22 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float opticalDepth = max(0.0, _TrAerial.y) * _TrAerial.x * distance * meanDensity;
                 float airTransmission = exp(-opticalDepth);
                 return radiance * airTransmission + _TrHaze.rgb * opacity * (1.0 - airTransmission);
+            }
+
+            // THE SUN AT A POINT: day is measured from the horizon seen from that height (it dips the higher the point is), so at dusk the foot of a trail is in the
+            // shadow of the planet while its top is still lit; the colour comes from the table by height. Centre of the body: _TrEve.yzw, its radius: _TrAerial.w
+            void SunAt(float3 p, float3x3 R, float3 sunWorld, float dayTrail, out float day, out float3 col)
+            {
+                day = dayTrail; col = _TrSunRaw.rgb;
+                if (_TrDusk.x < 0.5) return;
+                float3 q = mul(p, R) + _TrAnchorW.xyz - _TrEve.yzw;
+                float r = max(length(q), 1.0);
+                float h = max(r - _TrAerial.w, 0.0);
+                float k = _TrAerial.w / max(_TrAerial.w + h, 1.0);
+                day = smoothstep(-0.12, 0.18, dot(q / r, sunWorld) + sqrt(saturate(1.0 - k * k)));
+                float x = sqrt(saturate(h * _TrDusk.y)) * 7.0;
+                int i = min((int)x, 6);
+                col = lerp(_TrSunH[i].rgb, _TrSunH[i + 1].rgb, x - i);
             }
 
             struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };
@@ -707,7 +745,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float cosS = dot(d, sunL);
                 float directPh = 0.2 * HG(cosS, 0.8);
                 float indirectPh = 2.5 * HG(cosS, 0.2) + 0.7 * HG(cosS, -0.4);
-                float day = smoothstep(-0.12, 0.18, dot(sunL, upL));
+                float dayTrail = smoothstep(-0.12, 0.18, dot(sunL, upL));
 
                 float T = 1.0;
                 float3 L = float3(0.0, 0.0, 0.0);
@@ -760,6 +798,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         _TrLod > 0.0 && tt > 6000.0 / _TrLod, true, axisMotionWeight, max(ds, 0.1));
                     float3 pdisp = gPrevDisp;
                     float heat = gHeat;
+                    float soot = gSoot;
                     // the step: 0.075 of the radius here + 0.002 of the distance (the longer the further, like the trail renderer of KSA), longer by up to 2x while the ray is
                     // nearly opaque (what lies behind barely shows); the level of detail slider raises the distance share
                     float stepDistanceScale = 0.002 * (1.0 + _TrLod);
@@ -798,6 +837,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     if (den > 0.0005)
                     {
                         denseN++;
+                        float day; float3 sunCol;
+                        SunAt(p, R, sunWorld, dayTrail, day, sunCol);
                         // While the ray is still see-through every sample gets a light of its own: in firm smoke two or three samples make the whole pixel, and a light carried from
                         // one to the next showed as flat plates. Once little of the ray is left it is computed only every 2nd (4th) sample: what lies behind barely shows
                         int lightInterval = max((int)_TrQuality.w, 1);
@@ -877,7 +918,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float edgeK = lerp(_TrKsa.w, 1.0, smoothstep(0.0, 1.0, saturate(prof + nprof)));
                             // An unresolved density peak should still receive broad scattered light.
                             float directT = exp(-dl);
-                            float sc = directT * directPh + BeerMS(dl) * indirectPh * edgeK;          // dl: the depth the light feels (self-shadow depth setting)
+                            // LOOKING TOWARD THE SUN the eye sees the shaded side: the flat sky light there drowned the shape of the billows. Only in this view
+                            // the sun scattered deep gets through and the sky is dimmed where the sun is blocked; from the side and with the sun behind nothing changes.
+                            float back = smoothstep(-0.1, 0.7, dot(d, sunL));
+                            float sc = directT * directPh + (BeerMS(dl) + 0.5 * back * BeerMS(dl * 0.2)) * indirectPh * edgeK;          // dl: the depth the light feels (self-shadow depth setting)
                             float3 skyAmb = _TrAmbSky.rgb;
                             float skyL = dot(skyAmb, float3(0.3333, 0.3333, 0.3333));
                             skyAmb = lerp(float3(skyL, skyL, skyL), skyAmb, 0.9);      // the shadows take the blue of the sky
@@ -888,7 +932,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float skyDepth = prof * 3.0;
                             // Under a cloud the smoke is grey, never black (KSP draws in gamma space: a small value is black on the screen): the cloud scatters
                             // part of the sun down, and the sky light stays for the most part
-                            lit = _TrSunRaw.rgb * (sc * _TrKsa.y * day * lerp(0.15, 1.0, cloudT)) + skyAmb * (BeerMS(skyDepth) * _TrKsa.z * lerp(0.7, 1.0, cloudT));
+                            lit = sunCol * (sc * _TrKsa.y * day * lerp(0.15, 1.0, cloudT)) + skyAmb * (lerp(1.0 - 0.55 * back, 1.0, BeerMS(dl)) * BeerMS(skyDepth) * _TrKsa.z * lerp(0.7, 1.0, cloudT));
                         }
                         lit *= _TrTint.rgb;
                         litCache = lit; dlCache = dl;
@@ -896,7 +940,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         float3 lit = litCache; float dl = dlCache;
                         // THE SUN SHINING THROUGH: toward the sun the thin parts (edges, wisps) pass the beam on and glow, brighter than the sunlit surface (not clamped:
                         // it is a light, not an albedo); the beam keeps the colour of the sun (red at a low sun) and dies in the thick parts (exp(-depth))
-                        lit += _TrSunRaw.rgb * (exp(-dl * 1.6) * directPh * _TrLook5.x * day) * (1.0 - _TrKsa.x);      // (the physical light has its own direct lobe)
+                        lit += sunCol * (exp(-dl * 1.6) * directPh * _TrLook5.x * day) * (1.0 - _TrKsa.x);      // (the physical light has its own direct lobe)
                         // the light of the engine's flame: falls off with the distance from it (the smoke next to the nozzle glows)
                         float3 dfl = p - _TrFlame.xyz;
                         float fl = 1.0 / (1.0 + dot(dfl, dfl) / max(_TrFlame.w * _TrFlame.w, 1.0));
@@ -924,7 +968,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         float h2 = heat * heat;
                         float3 glow = _TrGlowCol.rgb * float3(1.0, 0.72, 0.5) * h2;         // pulled toward orange: the flame colour alone read as a yellow lamp
                         // hot gas scatters little sunlight (it is a thin, glowing gas, not yet soot and droplets): the glow takes over, the colour stays orange
-                        float3 dL = T * a * (lit * (1.0 - 0.35 * h2) + glow);      // 0.85 left the hot gas next to the nozzle nearly black where its glow is weak
+                        // SOOT absorbs: the dark smoke of a fuel-rich engine returns less of the light that reaches it (the glow of the hot gas is its own light)
+                        float3 dL = T * a * (lit * (1.0 - 0.35 * h2) * (1.0 - _TrSootDark * saturate(soot)) + glow);      // 0.85 left the hot gas next to the nozzle nearly black where its glow is weak
                         L += dL;
                         float wgt = T * a;
                         distAcc += tt * wgt; distW += wgt; dispAcc += wgt * pdisp;
@@ -946,7 +991,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     float op = max(1.0 - T, 1e-4);
                     float3 c = Lc / op * _TrTone.x;
                     c = saturate(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14));
-                    Lc = lerp(Lc, pow(c, 1.0 / max(_TrTone.y, 1.0)) * op, day);      // by day only: the lamps and the flame at night keep their look
+                    float dayPix; float3 unused;
+                    SunAt(o + d * (distW > 1e-4 ? distAcc / distW : tmin), R, sunWorld, dayTrail, dayPix, unused);
+                    Lc = lerp(Lc, pow(c, 1.0 / max(_TrTone.y, 1.0)) * op, dayPix);      // by day only: the lamps and the flame at night keep their look
                 }
                 // MOTION VECTORS for the temporal upscaling: the density-weighted point of the smoke on this pixel, where it was a frame ago (it moved with the growth of the
                 // capsules), as a shift in screen uv, weighted like the distance (the resolve divides by the weight)
@@ -1064,7 +1111,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         if (dot(cd, cd) > cs.w * cs.w) { gap = min(gap, sqrt(dot(cd, cd)) - cs.w); continue; }
                         for (int s = c * 8; s < c * 8 + 8 && s < _TrSegCount; s++)
                         {
-                            float4 A = _TrSeg[s * 4], B = _TrSeg[s * 4 + 1], M = _TrSeg[s * 4 + 2];
+                            float4 A = _TrSeg[s * TR_SEG_STRIDE], B = _TrSeg[s * TR_SEG_STRIDE + 1], M = _TrSeg[s * TR_SEG_STRIDE + 2];
                             float3 ab = B.xyz - A.xyz;
                             float l2 = dot(ab, ab);
                             float3 pa = p - A.xyz;
@@ -1079,7 +1126,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             gap = 0.0;
                             radius = min(radius, r);
                             float pr = (1.0 - sqrt(d2) / r) * lerp(M.x, M.y, h);
-                            float4 H = _TrSeg[s * 4 + 3];
+                            float4 H = _TrSeg[s * TR_SEG_STRIDE + 3];
                             float density = saturate(pr * 2.2) * M.z * lerp(H.z, H.w, h) * _TrLook.x / max(r, 0.5);
                             best = max(best, density);
                         }
@@ -1264,7 +1311,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 o.a = float4(0.0, 0.0, 0.0, 0.0); o.b = o.a; o.m = o.a; o.k = o.a;
                 if ((int)iid >= _TrSegCount) return o;
 
-                float4 A = _TrSeg[iid * 4], B = _TrSeg[iid * 4 + 1], M = _TrSeg[iid * 4 + 2], H = _TrSeg[iid * 4 + 3];
+                float4 A = _TrSeg[iid * TR_SEG_STRIDE], B = _TrSeg[iid * TR_SEG_STRIDE + 1], M = _TrSeg[iid * TR_SEG_STRIDE + 2], H = _TrSeg[iid * TR_SEG_STRIDE + 3];
                 if (max(M.x, M.y) <= 0.0) return o;
 
                 float3 wa = mul(A.xyz, (float3x3)_TrW2L) + _TrAnchorW.xyz - _TrSmCam.xyz;

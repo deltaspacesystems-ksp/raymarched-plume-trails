@@ -45,7 +45,7 @@ namespace RaymarchedPlumeTrails
             // partition has been matched. Only return retired objects afterwards.
             candidates.Clear();
             for (int i = 0; i < samples.Count && SmokeTuning.NewTrailMergeNozzles; i++)
-                if (SmokeTuning.TrailDensity(samples[i].kind) >= 0.02f) candidates.Add(samples[i]);
+                if (samples[i].TrailDensity >= 0.02f) candidates.Add(samples[i]);
             candidates.Sort(NozzleOrder);
 
             clusters.Clear();

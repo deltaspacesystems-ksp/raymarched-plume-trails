@@ -6,10 +6,10 @@ namespace RaymarchedPlumeTrails
     // Owns the capsule payload, its 8-by-8 bounding hierarchy and its GPU buffers.
     internal sealed class TrailGpuGeometry : IDisposable
     {
-        private const int VectorsPerSegment = 4;
+        // a segment is 5 float4: (a.xyz, ra), (b.xyz, rb), (fade a, fade b, density, firmness), (heat a, heat b, thin a, thin b), (soot a, soot b, -, -); TR_SEG_STRIDE in the shader
+        private const int VectorsPerSegment = 5;
         private const int FanOut = 8;
         private const float BoundInflate = CapsuleTrail.Inflate + 0.05f;
-        public static readonly Vector4 ColdSmoke = new Vector4(0f, 0f, 1f, 1f);
 
         private readonly Vector4[] motion = new Vector4[CapsuleTrail.MaxSegments * 2];
         private ComputeBuffer motionBuffer;
@@ -31,13 +31,14 @@ namespace RaymarchedPlumeTrails
             Max = Vector3.one * float.MinValue;
         }
 
-        public void Add(Vector3 a, float ra, Vector3 b, float rb, Vector4 density, Vector4 heat, Vector4 motionA, Vector4 motionB)
+        public void Add(Vector3 a, float ra, Vector3 b, float rb, Vector4 density, Vector4 heat, Vector4 look, Vector4 motionA, Vector4 motionB)
         {
             int start = Count * VectorsPerSegment;
             segments[start] = new Vector4(a.x, a.y, a.z, ra);
             segments[start + 1] = new Vector4(b.x, b.y, b.z, rb);
             segments[start + 2] = density;
             segments[start + 3] = heat;
+            segments[start + 4] = look;
             motion[Count * 2] = motionA;
             motion[Count * 2 + 1] = motionB;
             Count++;
