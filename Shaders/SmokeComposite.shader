@@ -2,9 +2,16 @@
 //
 // A plain bilinear stretch would bleed smoke across geometry edges: a half-res texel
 // straddling a silhouette holds a blend of "in front of the rocket" and "behind it", and
-// smearing that over full-res pixels produces halos. Nearest-depth upsampling picks, per
-// destination pixel, the source texel whose scene depth is closest to this pixel's own -
-// so an edge pixel takes its colour from a source texel on the same side of the edge.
+// smearing that over full-res pixels produces halos. Away from an edge the buffer is read
+// with the plain bilinear filter. At an edge the four texels around the pixel are blended
+// with weights = bilinear weight x similarity of the texel's scene depth to the pixel's own
+// (a joint bilateral upsample): the texels on the pixel's side of the edge dominate, and the
+// transition stays smooth. (Taking just the single nearest-depth texel made the silhouettes
+// of the rocket and of the parts on the ground stair-stepped.)
+//
+// EVE's raymarched clouds are drawn into the scene BEFORE the smoke (they write no depth), so smoke that is behind a cloud would be laid over it. The final blit
+// therefore multiplies the smoke by the transmittance of the cloud IN FRONT of it: the cloud's own transmittance along the ray (EVE publishes it, 1 = no
+// cloud) raised to the share of the cloud shell that lies between the camera and the smoke (the shell is the same one the trail's cloud shadow uses).
 Shader "RaymarchedPlumeTrails/SmokeComposite"
 {
     Properties
@@ -27,21 +34,38 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
         sampler2D _MainTex;
         float4 _MainTex_TexelSize;
         sampler2D_float _CameraDepthTexture;
+        sampler2D_float _PlumeAux;   // x = sum(distance * weight), y = sum(weight): the smoke's own distance along the ray, per half-res texel
+
+        // EVE's raymarched clouds (all set by EVE; _PlumeCloudOcc by HalfResSmokeRenderer: 0 = off - no clouds running, or the setting is 0)
+        float _PlumeCloudOcc;
+        sampler2D scattererReconstructedCloud;               // rgb = cloud colour, a = transmittance of the whole ray (1 = no cloud)
+        float innerLightVolumeRadius, outerLightVolumeRadius; // the cloud shell, from the planet centre
+        float4 _SmokeBodyCentre;                              // xyz = planet centre (world), w = radius
 
         float SceneEyeDepth(float2 uv)
         {
             return min(LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uv)), 15000.0);
         }
 
-        // Use real texel centers and choose by depth before reading the smoke.
+        // How alike two scene depths must be to count as the same surface: the edge test below and the weights use the same tolerance.
+        float DepthTolerance(float depth)
+        {
+            return max(0.2, depth * 0.03);
+        }
+
+        // The smoke for one full-resolution pixel. sampleUv is the texel closest in depth (what the temporal resolve reads the smoke's own distance from).
         float4 SampleSmokeByDepth(float2 uv, out float2 sampleUv, out bool depthEdge)
         {
             float2 texel = abs(_MainTex_TexelSize.xy);
             float2 grid = uv / texel - 0.5;
             float2 firstCenter = (floor(grid) + 0.5) * texel;
+            float2 frac2 = grid - floor(grid);
             float targetDepth = SceneEyeDepth(uv);
+            float tolerance = DepthTolerance(targetDepth);
             float nearDepth = targetDepth, farDepth = targetDepth;
             float bestDifference = 1e20, bestDistance = 1e20;
+            float4 blended = float4(0, 0, 0, 0);
+            float weightSum = 0.0;
             sampleUv = uv;
 
             [unroll] for (int n = 0; n < 4; n++)
@@ -60,15 +84,55 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                     bestDistance = distanceSquared;
                     sampleUv = candidate;
                 }
+
+                float2 bilinear = lerp(1.0 - frac2, frac2, offset);
+                float relative = difference / tolerance;
+                float weight = bilinear.x * bilinear.y / (1.0 + 16.0 * relative * relative);
+                blended += weight * tex2D(_MainTex, candidate);
+                weightSum += weight;
             }
 
-            depthEdge = farDepth - nearDepth > max(0.2, targetDepth * 0.03);
+            depthEdge = farDepth - nearDepth > tolerance;
             if (!depthEdge)
             {
                 sampleUv = clamp((floor(uv / texel) + 0.5) * texel, 0.5 * texel, 1.0 - 0.5 * texel);
                 return tex2D(_MainTex, uv);
             }
-            return tex2D(_MainTex, sampleUv);
+            return blended / max(weightSum, 1e-5);
+        }
+
+        // How much of the ray (origin o, unit direction d, both relative to the planet centre) between 0 and tEnd lies inside the sphere of radius R
+        float LengthInSphere(float3 o, float3 d, float R, float tEnd)
+        {
+            float b = dot(o, d), disc = b * b - (dot(o, o) - R * R);
+            if (disc <= 0.0) return 0.0;
+            float s = sqrt(disc);
+            return max(min(-b + s, tEnd) - max(-b - s, 0.0), 0.0);
+        }
+
+        // The factor the smoke is multiplied by: the transmittance of the cloud between the camera and the smoke. The cloud is spread along its shell, so the share of
+        // the shell in front of the smoke is the share of the ray's transmittance that lies in front of it (T = exp(-tau), T_front = T^share).
+        float CloudInFront(float2 uv, float2 smokeUv)
+        {
+            float4 aux = tex2D(_PlumeAux, smokeUv);
+            if (aux.y <= 1e-4) return 1.0;
+            float smokeDist = aux.x / aux.y;
+
+            float cloudT = clamp(tex2D(scattererReconstructedCloud, uv).a, 0.001, 1.0);
+            if (cloudT > 0.995) return 1.0;
+
+            float2 p11_22 = float2(unity_CameraProjection._11, unity_CameraProjection._22);
+            float2 p13_23 = float2(unity_CameraProjection._13, unity_CameraProjection._23);
+            float3 viewDir = normalize(float3((uv * 2.0 - 1.0 - p13_23) / p11_22, -1.0));
+            float3 d = mul((float3x3)unity_CameraToWorld, viewDir);
+            float3 o = _WorldSpaceCameraPos - _SmokeBodyCentre.xyz;
+            // the cloud on this ray ends where the scene does (the terrain, a part), or runs on to the sky
+            float sceneDist = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uv)) / max(-viewDir.z, 0.05);
+
+            float total = LengthInSphere(o, d, outerLightVolumeRadius, sceneDist) - LengthInSphere(o, d, innerLightVolumeRadius, sceneDist);
+            if (total < 1.0) return 1.0;
+            float inFront = LengthInSphere(o, d, outerLightVolumeRadius, smokeDist) - LengthInSphere(o, d, innerLightVolumeRadius, smokeDist);
+            return lerp(1.0, pow(cloudT, saturate(inFront / total)), _PlumeCloudOcc);
         }
         ENDCG
 
@@ -100,7 +164,9 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             {
                 float2 sampledUv;
                 bool depthEdge;
-                return SampleSmokeByDepth(i.uv, sampledUv, depthEdge) * _PlumeOpacity;
+                float4 smoke = SampleSmokeByDepth(i.uv, sampledUv, depthEdge) * _PlumeOpacity;
+                if (_PlumeCloudOcc > 0.0 && smoke.a > 1e-4) smoke *= CloudInFront(i.uv, sampledUv);
+                return smoke;
             }
             ENDCG
         }
@@ -127,7 +193,6 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             #pragma fragment fragResolve
             #include "UnityCG.cginc"
 
-            sampler2D_float _PlumeAux;   // x = sum(distance * weight), y = sum(weight)
             sampler2D _PlumeHistory;     // last frame's resolved result, full resolution
             float4 _PlumeHistory_TexelSize;
             // previous view space <- current view space, with the body's own motion folded
@@ -180,7 +245,7 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 float2 sampledUv;
                 bool depthEdge;
                 float4 cur = SampleSmokeByDepth(uv, sampledUv, depthEdge);
-                if (_PlumeHistoryValid < 0.5 || depthEdge) return cur;
+                if (_PlumeHistoryValid < 0.5) return cur;
 
                 // No valid volume on this ray means there is no position to reproject.
                 float4 aux = tex2D(_PlumeAux, sampledUv);
@@ -227,7 +292,9 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 // Where the clamp had to move the history a long way it was describing
                 // something else, so trust it less rather than only clipping it.
                 float miss = saturate(abs(histRaw.a - hist.a) * 4.0);
-                float w = _PlumeFeedback * (1.0 - miss);
+                // at a depth edge the history is used too (without it the edge pixels stay at the low resolution and alias), but less: what the pixel sees
+                // there changes with the rocket's own motion
+                float w = _PlumeFeedback * (1.0 - miss) * (depthEdge ? 0.5 : 1.0);
                 return lerp(cur, hist, w);
             }
             ENDCG

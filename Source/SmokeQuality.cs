@@ -16,17 +16,18 @@ namespace RaymarchedPlumeTrails
             public int lightFull;       // ... at full-quality distance
             public int lightMin;        // ... at the far LOD floor
             public int shadowSteps;     // ground cast-shadow march
+            public int shadowMapRes;    // texels per side of each trail shadow-map cascade (see TrailShadowMaps); not scaled by the governor: a resize reallocates the maps
         }
 
         public static readonly string[] PresetNames = { "Low", "Medium", "High", "Ultra" };
 
         private static readonly Profile[] Presets =
         {
-            new Profile { renderScale = 0.60f, marchScale = 0.50f, lightNear = 2, lightFull = 2, lightMin = 2, shadowSteps = 6 },
-            new Profile { renderScale = 0.80f, marchScale = 0.75f, lightNear = 2, lightFull = 4, lightMin = 2, shadowSteps = 10 },
-            // High reproduces the constants that were hard-coded before presets existed.
-            new Profile { renderScale = 1.00f, marchScale = 1.00f, lightNear = 3, lightFull = 4, lightMin = 2, shadowSteps = 16 },
-            new Profile { renderScale = 1.00f, marchScale = 1.50f, lightNear = 6, lightFull = 6, lightMin = 4, shadowSteps = 24 },
+            new Profile { renderScale = 0.60f, marchScale = 0.50f, lightNear = 2, lightFull = 2, lightMin = 2, shadowSteps = 6, shadowMapRes = 384 },
+            new Profile { renderScale = 0.80f, marchScale = 0.75f, lightNear = 2, lightFull = 4, lightMin = 2, shadowSteps = 10, shadowMapRes = 512 },
+            // High reproduces the constants that were hard-coded before presets existed (except the shadow maps, 256 -> 768: their 12 m texels showed as blocks).
+            new Profile { renderScale = 1.00f, marchScale = 1.00f, lightNear = 3, lightFull = 4, lightMin = 2, shadowSteps = 16, shadowMapRes = 768 },
+            new Profile { renderScale = 1.00f, marchScale = 1.50f, lightNear = 6, lightFull = 6, lightMin = 4, shadowSteps = 24, shadowMapRes = 1024 },
         };
 
         // What each governor step multiplies resolution / samples by.

@@ -30,6 +30,9 @@ namespace RaymarchedPlumeTrails
         // liquid-plume sliders and the kind's visibility), whether it is water vapour (1) or sooty smoke (0), and the
         // H2O mass fraction of its exhaust.
         public float plumeSize, plumeDensity, plumeSteam, plumeWater, plumeDilution;
+        // x the density of the trail this engine leaves (its profile, RPT_ENGINE trailScale); the kind's own density comes on top (SmokeTuning.TrailDensity)
+        public float trailScale;
+        public float TrailDensity { get { return SmokeTuning.TrailDensity(kind) * trailScale; } }
         public Color flameColor; public float lightMul;
         // The visible flame of this engine as drawn by Waterfall (m past the nozzle, and its widest diameter); 0 without it.
         public float flameLength, flameWidth;
@@ -250,6 +253,7 @@ namespace RaymarchedPlumeTrails
                         plumeSteam = liquidLook && prof.Steam ? 1f : 0f,
                         plumeWater = prof.Water,
                         plumeDilution = prof.Dilution,
+                        trailScale = prof.trailScale,
                         flameColor = prof.FlameColor, lightMul = prof.LightMul,
                         flameLength = flameL, flameWidth = flameW,
                         thrustKN = engine.finalThrust / nTransforms,

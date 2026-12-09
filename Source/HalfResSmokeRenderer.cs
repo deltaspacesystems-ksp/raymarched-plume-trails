@@ -111,7 +111,7 @@ namespace RaymarchedPlumeTrails
                 float d = Mathf.Sqrt(r.bounds.SqrDistance(eye));
                 if (d < best) best = d;
             }
-            float want = best < 25f ? 0.70f : best < 70f ? 0.85f : 1f;
+            float want = best < 10f ? 0.60f : best < 25f ? 0.70f : best < 70f ? 0.85f : 1f;
             if (Mathf.Abs(want - proxWanted) > 0.01f) { proxWanted = want; proxSince = Time.unscaledTime; }
             if (Mathf.Abs(proxWanted - proxScale) > 0.01f && Time.unscaledTime - proxSince > (proxWanted < proxScale ? 0.25f : 1.5f)) proxScale = proxWanted;
             return proxScale;
@@ -646,10 +646,33 @@ namespace RaymarchedPlumeTrails
             return 1f / (Mathf.Max(SmokeTuning.AerialDistance, 500f) * Mathf.Max(density, 0.1f));
         }
 
+        // EVE's raymarched clouds run when it has published the light volume of its clouds (a global it sets directly) and the flag that says they are on, with a shell
+        // that has a thickness. Only then does the composite shader read the cloud's transmittance (a texture EVE sets from its own command buffer, so it cannot be
+        // checked from here - and an unset one would read as 0 = opaque cloud).
+        private float cloudOcclusion;
+        private bool cloudOcclusionLogged;
+        private float CloudOcclusionStrength()
+        {
+            if (SmokeTuning.EveCloudOcclusion <= 0f) return 0f;
+            bool running = Shader.GetGlobalTexture("directLightVolume") != null
+                && Shader.GetGlobalFloat("scattererCloudLightVolumeEnabled") > 0.5f
+                && Shader.GetGlobalFloat("innerLightVolumeRadius") > 0f
+                && Shader.GetGlobalFloat("outerLightVolumeRadius") > Shader.GetGlobalFloat("innerLightVolumeRadius");
+            if (running && !cloudOcclusionLogged)
+            {
+                cloudOcclusionLogged = true;
+                Debug.Log(string.Format("[PlumeTrails] EVE raymarched clouds found: smoke behind a cloud is covered by it (shell {0:F0}-{1:F0} m from the planet centre)",
+                    Shader.GetGlobalFloat("innerLightVolumeRadius"), Shader.GetGlobalFloat("outerLightVolumeRadius")));
+            }
+            return running ? Mathf.Clamp01(SmokeTuning.EveCloudOcclusion) : 0f;
+        }
+
         private void LateUpdateBody()
         {
             if (compositeMaterial == null) return;
             Shader.SetGlobalFloat("_PlumeOpacity", Mathf.Clamp01(SmokeTuning.Opacity));
+            cloudOcclusion = CloudOcclusionStrength();
+            Shader.SetGlobalFloat("_PlumeCloudOcc", cloudOcclusion);
             Shader.SetGlobalFloat("_SmokeAerialK", AerialK());
             SmokeQuality.Tick(SmokeRenderRegistry.Active.Count > 0);
             UpdateSunDirection();
@@ -741,7 +764,8 @@ namespace RaymarchedPlumeTrails
             // close to the smoke it fills the screen and the cost is the number of pixels: the buffer is made smaller there (it is upscaled with
             // the temporal accumulation anyway). Three steps, and a step is only taken after it has been wanted for half a second, so that the
             // buffers are not reallocated back and forth.
-            if (SmokeTuning.TemporalUpscale && renderScale < 0.999f) renderScale = Mathf.Max(0.30f, renderScale * ProximityScale(cam));
+            // (every preset, High and Ultra too: at full resolution a smoke that fills the screen costs the most; the temporal accumulation gives the detail back)
+            if (SmokeTuning.TemporalUpscale && SystemInfo.supportedRenderTargetCount >= 2) renderScale = Mathf.Max(0.30f, renderScale * ProximityScale(cam));
             int w = Mathf.Max(1, Mathf.RoundToInt(cam.pixelWidth * renderScale));
             int h = Mathf.Max(1, Mathf.RoundToInt(cam.pixelHeight * renderScale));
 
@@ -750,20 +774,26 @@ namespace RaymarchedPlumeTrails
             bool temporalOn = !SmokeTuning.TrailCostDebug && SmokeTuning.TemporalUpscale && renderScale < 0.999f
                 && SystemInfo.supportedRenderTargetCount >= 2;
             TemporalState tst = temporalOn ? GetTemporal(cam) : null;
+            // the second target (the smoke's own distance) is also what the cloud occlusion needs, so it is drawn when only that wants it
+            bool auxOn = temporalOn || (cloudOcclusion > 0f && SystemInfo.supportedRenderTargetCount >= 2);
 
             cb.GetTemporaryRT(HalfResId, w, h, 0, FilterMode.Bilinear, RenderTextureFormat.ARGBHalf);
-            if (temporalOn)
+            if (auxOn)
             {
-                // Second target: distance to the smoke, for reprojection. A depth buffer is
+                // Second target: distance to the smoke, for reprojection and for the cloud occlusion. A depth buffer is
                 // bound only because a multiple-render-target set-up requires one; the
                 // volume pass tests depth by hand and never uses it.
-                cb.GetTemporaryRT(AuxId, w, h, 0, FilterMode.Point, RenderTextureFormat.ARGBFloat);
+                // the temporal resolve reads all four values; the cloud occlusion only the distance (and its weight), which half precision holds well enough
+                cb.GetTemporaryRT(AuxId, w, h, 0, FilterMode.Point, temporalOn ? RenderTextureFormat.ARGBFloat : RenderTextureFormat.RGHalf);
                 cb.GetTemporaryRT(DepthTmpId, w, h, 24, FilterMode.Point, RenderTextureFormat.Depth);
                 cb.SetRenderTarget(TemporalTargets, DepthTmpId);
             }
             else
             {
                 cb.SetRenderTarget(HalfResId);
+            }
+            if (!temporalOn)
+            {
                 // no jitter or dither offset when nothing is accumulating them
                 Shader.SetGlobalVector("_PlumeJitter", Vector4.zero);
                 foreach (KeyValuePair<Camera, TemporalState> pair in temporal) pair.Value.haveHistory = false;
@@ -866,7 +896,9 @@ namespace RaymarchedPlumeTrails
                 // smoke sample instead of blending it, which is the full-screen blackout
                 // reported with temporal off. The temporal-on branch above never hit this
                 // because it already targets each pass explicitly.
+                if (auxOn) cb.SetGlobalTexture("_PlumeAux", AuxId);
                 cb.Blit(HalfResId, BuiltinRenderTextureType.CameraTarget, compositeMaterial, 0);
+                if (auxOn) { cb.ReleaseTemporaryRT(AuxId); cb.ReleaseTemporaryRT(DepthTmpId); }
             }
             cb.ReleaseTemporaryRT(HalfResId);
         }
