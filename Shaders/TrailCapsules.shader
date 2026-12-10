@@ -799,9 +799,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     float3 pdisp = gPrevDisp;
                     float heat = gHeat;
                     float soot = gSoot;
-                    // the step: 0.075 of the radius here + 0.002 of the distance (the longer the further, like the trail renderer of KSA), longer by up to 2x while the ray is
+                    // the step: 0.075 of the radius here + 0.007 of the distance (the longer the further, like the trail renderer of KSA), longer by up to 2x while the ray is
                     // nearly opaque (what lies behind barely shows); the level of detail slider raises the distance share
-                    float stepDistanceScale = 0.002 * (1.0 + _TrLod);
+                    float stepDistanceScale = 0.0035 * (1.0 + _TrLod);
                     float lowT = min(1.0 / max(T, 1.0 / 255.0), 2.0);
                     float stepRadius = samplingRadius > 0.0 ? min(rad, samplingRadius) : rad;
                     if (prof <= 0.0)
