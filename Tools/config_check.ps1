@@ -124,5 +124,13 @@ $axis = [UnityEngine.Vector3[]]@((& $v 0 -1 0), (& $v 0 -1 0), (& $v 0 -1 0), (&
 $label = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist').GetMethod('Group').Invoke($null, [object[]]@($pos, $axis, [single[]]@(1, 1, 1, 1), [int]4))
 Check (($label -join ',') -eq '0,0,2,3') "nozzle groups of the mist ($($label -join ','))"
 
+$mist = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist')
+$out = [object[]]@([double]80000, [double]70000, [double]0, [single]0, [single]0); $null = $mist.GetMethod('Air').Invoke($null, $out)
+Check ($out[3] -eq 0 -and $out[4] -eq 0) "no mist in vacuum (air $($out[3]), fan $($out[4]))"
+function FanAt($depth, $pa) { $o = [object[]]@([double]30000, [double]$depth, [double]$pa, [single]0, [single]0); $null = $mist.GetMethod('Air').Invoke($null, $o); $o[4] }
+Check ((FanAt 70000 2100) -eq 0 -and (FanAt 70000 400) -gt 0.99) "the fan on Kerbin opens from 2 kPa to 0.4 kPa"
+Check ((FanAt 140000 110) -eq 0 -and (FanAt 140000 20) -gt 0.99) "the fan on the Earth opens from 0.1 kPa to 0.02 kPa"
+$out = [object[]]@([single]0, [single]1, [single]5, [single]10, [single]30, [single]200, [single]0); $null = $mist.GetMethod('Fan').Invoke($null, $out)
+Check ($out[3] -eq 10 -and $out[5] -eq 200) "a closed fan changes the mist"
 if ($fail.Count) { $fail | ForEach-Object { "FAIL: $_" }; throw "config check failed ($($fail.Count))" }
 "config check ok: $($kinds.Count) kinds, $($docKeys.Count) RPT_ENGINE keys, $($named.Count) settings in the window, docs and code agree"

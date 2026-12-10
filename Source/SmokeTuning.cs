@@ -159,6 +159,7 @@ namespace RaymarchedPlumeTrails
         public static float AltitudeMistSize = 1f;
         public static bool AltitudeMistWallManual = false; // off: the wall comes from the engine and the place (AltitudeMist.Character)
         public static float AltitudeMistWall = 1f;         // by hand: 1 = filled; less = hollow inside, the number is the wall as a share of the radius
+        public static bool AltitudeMistFan = false;        // in the upper atmosphere the mist opens into a wide, sunlit fan
         public static bool HeatHaze = true;
         public static float HeatHazeStrength = 0.3f;     // overall, also scaled by throttle and air density
         public static float HeatHazeAmount = 0.1f;        // displacement size
