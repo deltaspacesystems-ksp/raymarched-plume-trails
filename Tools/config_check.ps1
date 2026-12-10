@@ -124,6 +124,11 @@ $axis = [UnityEngine.Vector3[]]@((& $v 0 -1 0), (& $v 0 -1 0), (& $v 0 -1 0), (&
 $label = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist').GetMethod('Group').Invoke($null, [object[]]@($pos, $axis, [single[]]@(1, 1, 1, 1), [int]4))
 Check (($label -join ',') -eq '0,0,2,3') "nozzle groups of the mist ($($label -join ','))"
 
+$insert = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('InsertSorted', [Reflection.BindingFlags]'NonPublic,Static').MakeGenericMethod([int])
+$sorted = New-Object 'System.Collections.Generic.List[int]'
+foreach ($v in 5, 1, 9, 5, 0, 7) { $null = $insert.Invoke($null, [object[]]@($sorted.psobject.BaseObject, [int]$v, [Comparison[int]] { param($a, $b) $a.CompareTo($b) })) }
+Check (($sorted -join ',') -eq '0,1,5,5,7,9') "trail nodes are not kept in order ($($sorted -join ','))"
+
 $mist = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist')
 $out = [object[]]@([double]80000, [double]70000, [double]0, [single]0, [single]0); $null = $mist.GetMethod('Air').Invoke($null, $out)
 Check ($out[3] -eq 0 -and $out[4] -eq 0) "no mist in vacuum (air $($out[3]), fan $($out[4]))"
