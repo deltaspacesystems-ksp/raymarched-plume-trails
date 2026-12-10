@@ -150,8 +150,6 @@ namespace RaymarchedPlumeTrails
         // rays), the jet hits them, is turned, confined, flows out of the trench and rolls up into billows by itself. Replaces the
         // billows-on-rails pad cloud while it runs (needs compute shaders).
         // Removed from the mod (the pad effects return as a module of the Core, the explosions are not part of the trail): switched off for good, whatever a config says
-        public static bool WaterfallLight = false;           // the scene light of an engine with a Waterfall flame follows Waterfall's own flame light (intensity, range, colour) instead of the physical estimate
-        public static float WaterfallLightGain = 1f;
         public static bool SmokeLast = false;              // composite the smoke at the very end (before the image effects): after EVE's volumetric clouds, which know nothing of the smoke and cover it when a cloud lies on the same ray
         public static bool SmokeBeforeClouds = false;      // composite the smoke before the transparent queue: cloud layers (no depth) are then drawn over it
         public static bool PlumeDeflect = true;           // the physical plume is turned by the surface it hits (flame deflector, trench floor)
@@ -688,9 +686,6 @@ namespace RaymarchedPlumeTrails
         // Flame deflector / pad: water deluge steam and the glowing deflected flame
         // Pad flow rays (experimental, off): rays find where the exhaust meets the pad and where it flows from there
         // Pad cloud: billows on rails along the PadFlow paths (the Saturn V cloud); needs the pad flow rays, which it switches on
-        public static bool EngineLights = true;
-        public static float EngineLightIntensity = 0.35f;     // the light on the ground and the rocket (the smoke has its own: see EngineLights, NewTrailGlow)
-        public static float EngineLightRange = 1f;
         // --- plume growth (30 IX, all live) --------------------------------------------------
         // Radius of the smoke at the nozzle, before the nozzle-size factor. Small = narrow start.
         public static float StartSize = 1.5f;

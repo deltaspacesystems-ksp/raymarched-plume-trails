@@ -477,7 +477,7 @@ namespace RaymarchedPlumeTrails
             SmokeTuning.NewTrailWind = SSlider("Wind", SmokeTuning.NewTrailWind, 0f, 8f, SmokeTuning.NewTrailWind < 0.05f ? "off" : SmokeTuning.NewTrailWind.ToString("F1") + " m/s", "Winds at different heights bend old smoke into zig-zags.");
             float end = SmokeTuning.NewTrailEndAltitude;
             SmokeTuning.NewTrailEndAltitude = SSlider("Up to altitude", end, 0f, 100f, end < 0.5f ? "no limit" : end.ToString("F0") + " km", "No smoke above this height. All the way left: no limit.");
-            SmokeTuning.NewTrailGlow = SSlider("Glow at the nozzle", SmokeTuning.NewTrailGlow, 0f, 4f, SmokeTuning.NewTrailGlow.ToString("F2"), "How brightly the flame lights the smoke next to the nozzle. Does not change the light on the ground.");
+            SmokeTuning.NewTrailGlow = SSlider("Glow at the nozzle", SmokeTuning.NewTrailGlow, 0f, 4f, SmokeTuning.NewTrailGlow.ToString("F2"), "How brightly the flame lights the smoke next to the nozzle.");
             SmokeTuning.NewTrailRoot = STog(SmokeTuning.NewTrailRoot, "Smoke grows out of the flame", "The exhaust leaves along the nozzle and curls into the path of a turning rocket.");
             SmokeTuning.NewTrailShadow = STog(SmokeTuning.NewTrailShadow, "Shadow on the ground", "The trail casts a shadow on the ground and the buildings.");
             SmokeTuning.HideStockSmoke = STog(SmokeTuning.HideStockSmoke, "Hide the engines' own smoke", "Stock, SmokeScreen and Waterfall smoke is not drawn, on any engine.");
@@ -486,7 +486,6 @@ namespace RaymarchedPlumeTrails
 
             Head("Engine effects");
             SmokeTuning.HeatHaze = STog(SmokeTuning.HeatHaze, "Heat haze", "The air behind the nozzle shimmers.");
-            SmokeTuning.EngineLights = STog(SmokeTuning.EngineLights, "Flames light up the surroundings", "The pad, the ground and the rocket are lit in the colour of the flame. Follows \"Which engines smoke\".");
             SmokeTuning.PhysicalPlumes = STog(SmokeTuning.PhysicalPlumes, "Physical flames (experimental)", "Flames with shock diamonds computed from the engine; replaces the Waterfall flame while drawn.");
             GUI.enabled = true;
 
