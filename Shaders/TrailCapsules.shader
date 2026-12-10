@@ -295,7 +295,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _TrHaze;                        // rgb = colour of the haze (the sky at the horizon)
             float4 _TrFlame;                       // xyz = the engine (trail frame), w = range of its light (m)
             float4 _TrFlameCol;                    // rgb = colour * strength of the light of the engine
-            float4 _TrLamp[4];                     // the scene lamps of the flames (EngineLights): xyz = place (trail frame), w = range (m)
+            float4 _TrLamp[4];                     // the lights of the flames (EngineLights): xyz = place (trail frame), w = range (m)
             float4 _TrLampCol[4];                  // rgb = colour * intensity, zero = no lamp
             float4 _TrKsa;                         // x = 1: physical lighting (sun scattering + sky light, added, not a palette blend), y = sun brightness, z = sky brightness, w = dark edge
             float4 _TrGlowCol;                     // rgb = the colour * strength of the glow of the hot exhaust (the heat of the segments: next to the nozzle)
@@ -945,9 +945,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         float3 dfl = p - _TrFlame.xyz;
                         float fl = 1.0 / (1.0 + dot(dfl, dfl) / max(_TrFlame.w * _TrFlame.w, 1.0));
                         float3 flameLit = _TrFlameCol.rgb * (fl * fl);
-                        // AT NIGHT THE LAMPS OF THE SCENE light the smoke as they light the ground under it (same place, range and strength, the falloff of a Unity
-                        // point light): with only the short light above, the smoke was a black cut-out against the lit pad. By day they are left out.
-                        [branch] if (day < 1.0)
+                        // THE LIGHT OF THE FLAMES (EngineLights; the scene itself is not lit by this mod): the smoke near a burning engine takes its colour,
+                        // by day and by night, with the falloff of a point light
+                        // (the first slot is the first one filled: dark there = no flame burns, nothing to add up)
+                        [branch] if (any(_TrLampCol[0].rgb > 0.0))
                         {
                             float3 lamps = float3(0.0, 0.0, 0.0);
                             for (int li = 0; li < 4; li++)
@@ -956,9 +957,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                                 float x2 = dot(toLamp, toLamp) / max(_TrLamp[li].w * _TrLamp[li].w, 1.0);
                                 lamps += _TrLampCol[li].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 25.0 * x2));
                             }
-                            lamps *= 0.35 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                  // the rim gets more of it than the core
+                            lamps *= 0.5 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                    // the rim gets more of it than the core
                             lamps /= 1.0 + max(lamps.r, max(lamps.g, lamps.b));                // a lamp can be 10 strong: the smoke next to it must not turn white
-                            flameLit = max(flameLit, lamps * (1.0 - day));
+                            flameLit = max(flameLit, lamps);
                         }
                         lit += flameLit;
                         float stepT = exp(-den * stretch);
