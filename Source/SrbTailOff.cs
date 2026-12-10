@@ -62,6 +62,8 @@ namespace RaymarchedPlumeTrails
             {
                 SolidNozzle n = pair.Value;
                 if (n.part == null || n.engine == null || n.transform == null || seconds <= 0f) { solidNozzlesGone.Add(pair.Key); continue; }
+                ModuleRaymarchedPlumeTrails onOff = n.part.FindModuleImplementing<ModuleRaymarchedPlumeTrails>();
+                if (onOff != null && !onOff.effects) { solidNozzlesGone.Add(pair.Key); continue; }
                 if (n.part.vessel != vessel || now - n.lastFired < 0.1f) continue;
                 if (n.burnout < 0f)
                 {

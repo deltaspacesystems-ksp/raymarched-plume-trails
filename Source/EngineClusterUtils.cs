@@ -102,6 +102,9 @@ namespace RaymarchedPlumeTrails
             public readonly List<EnginePlumeProfile> profiles = new List<EnginePlumeProfile>();
             // Waterfall module drawing each engine's flame (null without Waterfall) and the last flame measurement
             public readonly List<PartModule> fx = new List<PartModule>();
+            // the part's switch (null without ModuleManager): read at every visit, it can be flipped at any time
+            public readonly List<ModuleRaymarchedPlumeTrails> switches = new List<ModuleRaymarchedPlumeTrails>();
+            public bool Off(int i) { return switches[i] != null && !switches[i].effects; }
             public float[] fLen = new float[0], fWid = new float[0], fTime = new float[0];
         }
 
@@ -119,7 +122,7 @@ namespace RaymarchedPlumeTrails
             if (c.partCount != vessel.Parts.Count)
             {
                 c.partCount = vessel.Parts.Count;
-                c.parts.Clear(); c.engines.Clear(); c.profiles.Clear(); c.fx.Clear();
+                c.parts.Clear(); c.engines.Clear(); c.profiles.Clear(); c.fx.Clear(); c.switches.Clear();
                 foreach (Part part in vessel.Parts)
                 {
                     List<ModuleEngines> found = part.FindModulesImplementing<ModuleEngines>();
@@ -129,6 +132,7 @@ namespace RaymarchedPlumeTrails
                         c.engines.Add(found[i]);
                         c.profiles.Add(EnginePlumeProfiles.For(part, found[i]));
                         c.fx.Add(WaterfallBridge.FindModule(part, found[i]));
+                        c.switches.Add(part.FindModuleImplementing<ModuleRaymarchedPlumeTrails>());
                     }
                 }
             }
@@ -139,7 +143,7 @@ namespace RaymarchedPlumeTrails
         public static void EnumerateEngines(Vessel vessel, System.Action<Part, ModuleEngines, EnginePlumeProfile, PartModule> visit)
         {
             VesselEngines c = EnginesOf(vessel);
-            for (int i = 0; i < c.engines.Count; i++) visit(c.parts[i], c.engines[i], c.profiles[i], c.fx[i]);
+            for (int i = 0; i < c.engines.Count; i++) if (!c.Off(i)) visit(c.parts[i], c.engines[i], c.profiles[i], c.fx[i]);
         }
 
         // Largest flame length / width among a group's engines (Waterfall), 0 when none is known.
@@ -205,7 +209,7 @@ namespace RaymarchedPlumeTrails
             {
                 ModuleEngines engine = c.engines[ei];
                 Part part = c.parts[ei];
-                if (!engine.EngineIgnited || engine.flameout) continue;
+                if (c.Off(ei) || !engine.EngineIgnited || engine.flameout) continue;
                 if (engine.currentThrottle <= 0.001f) continue;
                 // a burnt-out motor that was staged away: its throttle still reads 1 (a solid motor has no throttle) but it delivers no thrust, so it emits nothing
                 if (engine.finalThrust <= 0.002f * Mathf.Max(engine.maxThrust, 0.001f)) continue;
