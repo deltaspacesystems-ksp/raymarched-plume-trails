@@ -84,5 +84,8 @@ $dll = 'GameData/RaymarchedPlumeTrails/Plugins/RaymarchedPlumeTrails.dll'
 Check ($inCkan.Invoke($null, @("{`"installed_files`": {`"$dll`": `"RaymarchedPlumeTrails`"}}"))) 'updater: a CKAN install is not recognised'
 Check (-not $inCkan.Invoke($null, @("{`"installed_dlls`": {`"RaymarchedPlumeTrails`": `"$dll`"}}"))) 'updater: a hand-copied mod is taken for a CKAN install'
 
+$patch = Get-Content "$PSScriptRoot\..\GameData\RaymarchedPlumeTrails\Patches\engine_switch.cfg" -Raw
+Check ($patch -match 'name = ModuleRaymarchedPlumeTrails' -and $mod.GetType('RaymarchedPlumeTrails.ModuleRaymarchedPlumeTrails')) 'the engine switch patch names a module of the DLL'
+
 if ($fail.Count) { $fail | ForEach-Object { "FAIL: $_" }; throw "config check failed ($($fail.Count))" }
 "config check ok: $($kinds.Count) kinds, $($docKeys.Count) RPT_ENGINE keys, $($named.Count) settings in the window, docs and code agree"
