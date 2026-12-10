@@ -37,7 +37,7 @@ namespace RaymarchedPlumeTrails
             public int nozzles; public PartModule fx; public float thrustN; public float dist2;
         }
 
-        private static PropellantKind Kind(PlumeKind k)
+        internal static PropellantKind Kind(PlumeKind k)
         {
             switch (k)
             {

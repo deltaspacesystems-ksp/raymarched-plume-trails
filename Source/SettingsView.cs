@@ -395,6 +395,12 @@ namespace RaymarchedPlumeTrails
             Slider("PlumeDeflectSpread", "Turned flame thickening", "How much the deflected flame thickens.", 0.3f, 3f, " x", true);
 
             Sec(Effects, "Heat haze");
+            Tog("AltitudeMist", "Mist of liquid engines at altitude", "In thin air a liquid engine blooms into a wide, thin mist behind its flame. Solid boosters have none.");
+            Slider("AltitudeMistAmount", "Mist density", "How thick that mist is.", 0f, 3f, "", true);
+            Slider("AltitudeMistSize", "Mist width", "How wide it spreads.", 0.2f, 4f, "", true);
+            Tog("AltitudeMistWallManual", "Set the mist wall by hand", "Off: how hollow the mist is follows the engine, its cluster, the pressure, the altitude and the air.");
+            if (SmokeTuning.AltitudeMistWallManual)
+                Slider("AltitudeMistWall", "Mist wall thickness", "1 = filled. Lower: hollow inside, with a wall this share of the radius.", 0.08f, 1f, "", true);
             Tog("HeatHaze", "Heat haze over the nozzle", "The air behind the nozzle shimmers (refraction).");
             Slider("HeatHazeStrength", "Strength", "How strong the shimmer is.", 0f, 1f, "", true);
             Slider("HeatHazeAmount", "Displacement", "How far the picture is shifted.", 0f, 1f, "", true);
