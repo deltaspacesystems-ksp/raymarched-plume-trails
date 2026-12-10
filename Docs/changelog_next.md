@@ -13,6 +13,7 @@
 - New: weather layers - the trail is thick and long-lived in moist, cold layers and thin in dry ones (slider "Weather layers").
 - New: "Wide fan high up" opens the mist into a sunlit fan in the upper atmosphere (off by default).
 - The mist no longer shows in vacuum.
+- The trail is about 20% cheaper to draw when seen from far off or along its length.
 - Nozzles of a cluster share one mist, and the mist is cheaper to draw.
 - New: a thin mist behind liquid engines at altitude, starting where the flame ends and spreading wide, filled or hollow after the engine, its cluster, the pressure, the altitude and the air (or a wall set by hand), with ice crystals in cold air; lit by the sun, the planet below and the flame. Settings under Effects.
 - New: a "Plume Trails" On / Off switch in the right-click menu of every engine, in the editor and in flight (needs ModuleManager).
