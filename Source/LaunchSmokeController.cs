@@ -458,7 +458,7 @@ namespace RaymarchedPlumeTrails
             float airDim = Mathf.Lerp(0.5f, 1f, Mathf.Clamp01((float)vessel.atmDensity * 2f));       // in thin air the flame is bigger but fainter
             float lightRange = Mathf.Clamp(Mathf.Sqrt(lumW / (4f * Mathf.PI * 0.35f)), 25f, 1500f);
             float lightPower = Mathf.Clamp(lumW / (4f * Mathf.PI * 100f) / 1.1e4f, 0f, 10f) * airDim;
-            if (SmokeTuning.WaterfallLight && SmokeTuning.EngineLights && WaterfallBridge.Available)
+            if (WaterfallBridge.Available)
             {
                 Color wc = Color.black; float wi = 0f, wr = 0f; int wn = 0; HashSet<uint> seen = lightPartScratch; seen.Clear();
                 for (int li = 0; li < groupSamples.Count; li++)
@@ -469,12 +469,12 @@ namespace RaymarchedPlumeTrails
                     Part wp = null;
                     for (int pi = 0; pi < vessel.parts.Count; pi++) if (vessel.parts[pi].flightID == pid) { wp = vessel.parts[pi]; break; }
                     Color c1; float i1, r1;
-                    if (WaterfallBridge.ReadLight(wp, true, out c1, out i1, out r1) && i1 > 0f) { wc += c1 * i1; wi += i1; wr = Mathf.Max(wr, r1); wn++; }
+                    if (WaterfallBridge.ReadLight(wp, out c1, out i1, out r1) && i1 > 0f) { wc += c1 * i1; wi += i1; wr = Mathf.Max(wr, r1); wn++; }
                 }
                 if (wn > 0)
                 {
                     flameRgb = wc / wi;
-                    lightPower = Mathf.Clamp(wi * SmokeTuning.WaterfallLightGain, 0f, 10f);
+                    lightPower = Mathf.Clamp(wi, 0f, 10f);
                     lightRange = Mathf.Clamp(wr, 25f, 1500f);
                 }
             }

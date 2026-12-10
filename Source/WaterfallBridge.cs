@@ -25,20 +25,11 @@ namespace RaymarchedPlumeTrails
         private static bool failedLogged;
 
         // THE LIGHT OF THE FLAME as Waterfall itself drives it: its flame effects carry point lights (a "Light" object with a LIGHT module and light modifiers on the
-        // throttle, the atmosphere...). They are read here - intensity, range and colour as they are NOW - and our scene light follows them instead of a guess from the
-        // thrust. Their own rendering is switched off (culling mask 0) while ours is on, so the pad and the ground are not lit twice; the values still run.
+        // throttle, the atmosphere...). Intensity, range and colour are read here as they are NOW, so our smoke is lit by the real flame light. Nothing is changed.
         private static readonly Dictionary<int, Light[]> lightCache = new Dictionary<int, Light[]>();
-        private static readonly Dictionary<Light, int> savedMask = new Dictionary<Light, int>();
         private static float lightCacheStamp;
 
-        public static void RestoreLights()
-        {
-            if (savedMask.Count == 0) return;
-            foreach (KeyValuePair<Light, int> kv in savedMask) if (kv.Key != null) kv.Key.cullingMask = kv.Value;
-            savedMask.Clear();
-        }
-
-        public static bool ReadLight(Part part, bool takeOver, out Color color, out float intensity, out float range)
+        public static bool ReadLight(Part part, out Color color, out float intensity, out float range)
         {
             color = Color.white; intensity = 0f; range = 0f;
             if (part == null || !Available) return false;
@@ -63,8 +54,6 @@ namespace RaymarchedPlumeTrails
             {
                 Light l = ls[i];
                 if (l == null) continue;
-                if (takeOver) { if (!savedMask.ContainsKey(l)) savedMask[l] = l.cullingMask; l.cullingMask = 0; }
-                else { int m; if (savedMask.TryGetValue(l, out m)) { l.cullingMask = m; savedMask.Remove(l); } }
                 if (!l.enabled && l.intensity <= 0.0001f) continue;
                 float w = l.intensity;
                 if (w <= 0.0001f) continue;

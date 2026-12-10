@@ -12,3 +12,4 @@
 
 - New: a "Plume Trails" On / Off switch in the right-click menu of every engine, in the editor and in flight (needs ModuleManager).
 - "Hide the engines' own smoke" now covers stock, SmokeScreen and Waterfall smoke on every engine, and it no longer comes back when an engine stops or leaves no trail of ours.
+- The mod no longer puts lights of its own into the scene (they lit the ground, the ocean and the rocket far too much). The light of the flames now only lights the smoke and the mist, by day and by night.

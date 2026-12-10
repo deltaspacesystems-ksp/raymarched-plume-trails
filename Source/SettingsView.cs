@@ -376,13 +376,6 @@ namespace RaymarchedPlumeTrails
             Slider("AerialDistance", "Haze distance", "The distance over which the haze takes over at sea level.", 2000f, 60000f, " m", true);
             Tog("ScattererSunTint", "Colour of the sun from Scatterer", "The smoke is lit in the colour of the sun that Scatterer computes (orange at sunset).");
             Slider("ScattererTintStrength", "Strength of that tint", "How much of that colour the smoke takes.", 0f, 1f, "", true);
-
-            Sec(Sky, "Light of the flames on the scene");
-            Tog("EngineLights", "Real light from engine flames", "The pad, the ground and the rocket are lit in the colour of the flame.");
-            Slider("EngineLightIntensity", "Brightness", "How bright that light is.", 0f, 6f, "", true);
-            Slider("EngineLightRange", "Reach", "How far that light reaches.", 0.3f, 3f, " x", true);
-            Tog("WaterfallLight", "Take the light from Waterfall", "The scene light follows Waterfall's own flame light (intensity, range, colour).", true);
-            Slider("WaterfallLightGain", "Waterfall light gain", "Scales Waterfall's light.", 0.1f, 4f, " x", true);
         }
 
         private static void DrawEffects()
