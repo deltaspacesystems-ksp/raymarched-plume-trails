@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using UnityEngine;
 
 namespace RaymarchedPlumeTrails
@@ -177,6 +178,78 @@ namespace RaymarchedPlumeTrails
             catch (Exception) { }
         }
 
+        // Everything about the flame of one nozzle that a method of measuring could use, for FlameDump. Method A is Measure (the bounds boxes), B the boxes of the meshes in
+        // their own axes (oriented boxes), C the vertices of the meshes (the true extent of the shape and its radius at every distance from the nozzle).
+        public static void Describe(PartModule module, Vector3 nozzle, Vector3 dir, StringBuilder sb)
+        {
+            const int Bins = 16, MaxVertices = 60000;
+            float ml, mw; bool ok = Measure(module, nozzle, dir, out ml, out mw);
+            sb.AppendLine("  method A (bounds boxes, used now): length " + FlameDump.F(ml) + " width " + FlameDump.F(mw) + (ok ? "" : "  (nothing found)"));
+            IEnumerable effects = fAllFX != null ? fAllFX.GetValue(module) as IEnumerable : null;
+            if (effects == null) return;
+            float bLen = 0f, bPerp = 0f, cLen = 0f, cPerp = 0f; int n = 0;
+            foreach (object eff in effects)
+            {
+                IList renderers = fEffRenderers.GetValue(eff) as IList;
+                if (renderers == null) continue;
+                for (int i = 0; i < renderers.Count; i++)
+                {
+                    Renderer r = renderers[i] as Renderer;
+                    if (r == null) continue;
+                    Bounds b = r.bounds;
+                    float slack = 0.35f * b.size.magnitude + 0.5f;
+                    bool belongs = b.SqrDistance(nozzle) <= slack * slack;
+                    Vector3 c = b.center - nozzle; float cAlong = Vector3.Dot(c, dir);
+                    sb.AppendLine("  RENDERER " + (n++) + " " + r.GetType().Name + " '" + FlameDump.NodePath(r.transform, null) + "' enabled=" + r.enabled + " active=" + r.gameObject.activeInHierarchy
+                        + " off=" + r.forceRenderingOff + " belongs=" + belongs);
+                    sb.AppendLine("    box: centre s=" + FlameDump.F(cAlong) + " r=" + FlameDump.F((c - dir * cAlong).magnitude) + " size " + FlameDump.V(b.size) + "  transform: scale " + FlameDump.V(r.transform.lossyScale)
+                        + " forward.axis=" + FlameDump.F(Vector3.Dot(r.transform.forward, dir)) + " up.axis=" + FlameDump.F(Vector3.Dot(r.transform.up, dir)) + " right.axis=" + FlameDump.F(Vector3.Dot(r.transform.right, dir)));
+                    MeshFilter mf = r.GetComponent<MeshFilter>();
+                    Mesh mesh = mf != null ? mf.sharedMesh : null;
+                    if (mesh != null)
+                    {
+                        Bounds lb = mesh.bounds; Matrix4x4 m = r.localToWorldMatrix;
+                        float oAlong = 0f, oPerp = 0f, oMin = float.MaxValue;
+                        for (int k = 0; k < 8; k++)
+                        {
+                            Vector3 corner = lb.center + new Vector3((k & 1) != 0 ? lb.extents.x : -lb.extents.x, (k & 2) != 0 ? lb.extents.y : -lb.extents.y, (k & 4) != 0 ? lb.extents.z : -lb.extents.z);
+                            Vector3 w = m.MultiplyPoint3x4(corner) - nozzle; float s = Vector3.Dot(w, dir);
+                            oAlong = Mathf.Max(oAlong, s); oMin = Mathf.Min(oMin, s); oPerp = Mathf.Max(oPerp, (w - dir * s).magnitude);
+                        }
+                        sb.AppendLine("    mesh '" + mesh.name + "' vertices " + mesh.vertexCount + " readable=" + mesh.isReadable + " local bounds centre " + FlameDump.V(lb.center) + " size " + FlameDump.V(lb.size)
+                            + "  oriented box: s " + FlameDump.F(oMin) + ".." + FlameDump.F(oAlong) + " r<=" + FlameDump.F(oPerp));
+                        if (belongs) { bLen = Mathf.Max(bLen, oAlong); bPerp = Mathf.Max(bPerp, oPerp); }
+                        if (mesh.isReadable && mesh.vertexCount <= MaxVertices)
+                        {
+                            Vector3[] vs = mesh.vertices;
+                            float sMax = 0f, rMax = 0f; float[] bin = new float[Bins];
+                            for (int k = 0; k < vs.Length; k++) { Vector3 w = m.MultiplyPoint3x4(vs[k]) - nozzle; float s = Vector3.Dot(w, dir); sMax = Mathf.Max(sMax, s); }
+                            for (int k = 0; k < vs.Length && sMax > 0.01f; k++)
+                            {
+                                Vector3 w = m.MultiplyPoint3x4(vs[k]) - nozzle; float s = Vector3.Dot(w, dir); float rr = (w - dir * s).magnitude;
+                                int bi = Mathf.Clamp((int)(Mathf.Max(s, 0f) / sMax * Bins), 0, Bins - 1);
+                                if (rr > bin[bi]) bin[bi] = rr; if (rr > rMax) rMax = rr;
+                            }
+                            StringBuilder prof = new StringBuilder();
+                            for (int k = 0; k < Bins; k++) prof.Append(FlameDump.F(bin[k])).Append(k < Bins - 1 ? " " : "");
+                            sb.AppendLine("    vertices: s 0.." + FlameDump.F(sMax) + " (" + Bins + " equal bins), max r " + FlameDump.F(rMax) + "; r per bin: " + prof);
+                            if (belongs) { cLen = Mathf.Max(cLen, sMax); cPerp = Mathf.Max(cPerp, rMax); }
+                        }
+                    }
+                    ParticleSystem ps = r.GetComponent<ParticleSystem>();
+                    if (ps != null)
+                    {
+                        ParticleSystem.MainModule mm = ps.main;
+                        sb.AppendLine("    particles: count " + ps.particleCount + " max " + mm.maxParticles + " lifetime " + FlameDump.F(mm.startLifetime.constantMax) + " speed " + FlameDump.F(mm.startSpeed.constantMax)
+                            + " size " + FlameDump.F(mm.startSize.constantMax) + " space " + mm.simulationSpace + " playing=" + ps.isPlaying);
+                    }
+                    FlameDump.Material(sb, r.sharedMaterial);
+                }
+            }
+            sb.AppendLine("  method B (oriented boxes of the meshes): length " + FlameDump.F(bLen) + " width " + FlameDump.F(2f * bPerp));
+            sb.AppendLine("  method C (vertices of the meshes): length " + FlameDump.F(cLen) + " width " + FlameDump.F(2f * cPerp));
+        }
+
         // Measures the flame that belongs to one nozzle: the renderers of the module's effects that touch the neighbourhood
         // of the thrust transform. length = how far past the nozzle the flame reaches along the exhaust, width = its widest
         // diameter. Both 0 when nothing is showing.
@@ -203,11 +276,17 @@ namespace RaymarchedPlumeTrails
                         float slack = 0.35f * b.size.magnitude + 0.5f;
                         if (b.SqrDistance(nozzle) > slack * slack) continue;
 
-                        Vector3 c = b.center, e = b.extents;
+                        // the corners of the mesh's own box carried to the world: the world-aligned bounds of a tilted 100 m flame are
+                        // as wide as the flame is long (a 125 m Hammer flame measured 114 m wide, really about 1 m)
+                        MeshFilter mf = r.GetComponent<MeshFilter>();
+                        Mesh mesh = mf != null ? mf.sharedMesh : null;
+                        Bounds lb = mesh != null ? mesh.bounds : b;
+                        Matrix4x4 toWorld = mesh != null ? r.localToWorldMatrix : Matrix4x4.identity;
+                        Vector3 c = lb.center, e = lb.extents;
                         for (int k = 0; k < 8; k++)
                         {
                             Vector3 corner = c + new Vector3((k & 1) != 0 ? e.x : -e.x, (k & 2) != 0 ? e.y : -e.y, (k & 4) != 0 ? e.z : -e.z);
-                            Vector3 v = corner - nozzle;
+                            Vector3 v = toWorld.MultiplyPoint3x4(corner) - nozzle;
                             float along = Vector3.Dot(v, dir);
                             float perp = (v - dir * along).magnitude;
                             if (along > maxAlong) maxAlong = along;

@@ -4,6 +4,7 @@ using System;
 using System.Collections;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.Networking;
@@ -54,6 +55,10 @@ namespace RaymarchedPlumeTrails
             string versionFile = Path.Combine(ModDir, "RaymarchedPlumeTrails.version");
             string vtext = File.Exists(versionFile) ? File.ReadAllText(versionFile) : "";
             localVer = ParseVersionFile(vtext);
+            // the .version file of a beta says X.Y.Z like the final; only the DLL's own version tells them apart
+            var info = (AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(typeof(UpdateChecker).Assembly, typeof(AssemblyInformationalVersionAttribute));
+            string dllVer = info == null ? "" : info.InformationalVersion.Split('+')[0];
+            if (dllVer.StartsWith(localVer + "-")) localVer = dllVer;
 
             string flag = Path.Combine(UpdateDir, "updated.txt");
             if (File.Exists(flag))
@@ -71,6 +76,11 @@ namespace RaymarchedPlumeTrails
                 if (cfg.HasValue("ReleaseApiUrl")) apiOverride = cfg.GetValue("ReleaseApiUrl");
             }
             if (!check) return;
+            if (InstalledByCkan())
+            {
+                UnityEngine.Debug.Log("[PlumeTrails] installed by CKAN: updates are left to CKAN");
+                return;
+            }
 
             string owner = Regex.Match(vtext, "\"USERNAME\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
             string repo = Regex.Match(vtext, "\"REPOSITORY\"\\s*:\\s*\"([^\"]+)\"").Groups[1].Value;
@@ -96,6 +106,27 @@ namespace RaymarchedPlumeTrails
             return m.Success ? new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), int.Parse(m.Groups[3].Value)) : null;
         }
 
+        // CKAN keeps its own list of installed files and versions; updating behind its back would make that list wrong.
+        private static bool InstalledByCkan()
+        {
+            try { return IsInCkanRegistry(File.ReadAllText(Path.Combine(KSPUtil.ApplicationRootPath, "CKAN/registry.json"))); }
+            catch (Exception) { return false; }     // no CKAN, or its registry cannot be read
+        }
+
+        // Only a file path used as a key: a mod copied in by hand is listed too ("installed_dlls"), but with its path as the value.
+        private static bool IsInCkanRegistry(string json)
+        {
+            return Regex.IsMatch(json, "\"GameData/RaymarchedPlumeTrails/[^\"]*\"\\s*:");
+        }
+
+        // A final release is also newer than a beta of the same number.
+        private static bool IsNewer(string remoteTag, string localVer)
+        {
+            Version remote = ParseTag(remoteTag), local = ParseTag(localVer);
+            if (remote == null || local == null) return false;
+            return remote > local || (remote == local && localVer.Contains("-") && !remoteTag.Contains("-"));
+        }
+
         private IEnumerator Check(string api, string skip, string owner, string repo)
         {
             st = St.Checking;
@@ -115,9 +146,8 @@ namespace RaymarchedPlumeTrails
             }
             if (rel == null || rel.draft || string.IsNullOrEmpty(rel.tag_name)) { st = St.Idle; yield break; }
 
-            Version remote = ParseTag(rel.tag_name), local = ParseTag(localVer);
-            if (remote == null || local == null || remote <= local) { st = St.Idle; yield break; }
-            remoteVer = remote.ToString();
+            if (!IsNewer(rel.tag_name, localVer)) { st = St.Idle; yield break; }
+            remoteVer = ParseTag(rel.tag_name).ToString();
             if (remoteVer == skip) { UnityEngine.Debug.Log("[PlumeTrails] update " + remoteVer + " skipped by the user"); st = St.Idle; yield break; }
 
             GhAsset pick = null;
