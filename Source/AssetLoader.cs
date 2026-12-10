@@ -9,6 +9,7 @@ namespace RaymarchedPlumeTrails
     {
         public static Shader SmokeCompositeShader;
         public static Shader HeatHazeShader;
+        public static Shader AltitudeMistShader;
         public static Shader PlumeCoreShader;
         public static ComputeShader SmokeVolumeSplatCompute;
         public static RenderTexture NoiseTexture;
@@ -149,6 +150,9 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
                 Debug.LogWarning("[PlumeTrails] plume shader missing from the bundle (rebuild it) - no physical plumes");
             CapsuleTrail.TrailShader = bundle.LoadAsset<Shader>("TrailCapsules");
             if (CapsuleTrail.TrailShader == null) Debug.LogWarning("[PlumeTrails] capsule trail shader missing from the bundle (rebuild it)");
+            ShaderCache.AltitudeMistShader = bundle.LoadAsset<Shader>("AltitudeMist");
+            if (ShaderCache.AltitudeMistShader == null)
+                Debug.LogWarning("[PlumeTrails] altitude mist shader missing from the bundle (rebuild it) - no mist");
             ShaderCache.HeatHazeShader = bundle.LoadAsset<Shader>("HeatHaze");
             if (ShaderCache.HeatHazeShader == null)
                 Debug.LogWarning("[PlumeTrails] heat haze shader missing from the bundle (rebuild it) - no heat haze");
@@ -194,8 +198,8 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
             if (bundle == null) return "FAILED: the bundle could not be loaded (half written?), the old shaders stay";
             try
             {
-                string[] names = { SmokeCompositeShaderAssetName, "PlumeCore", "TrailCapsules", "HeatHaze" };
-                Shader[] old = { ShaderCache.SmokeCompositeShader, ShaderCache.PlumeCoreShader, CapsuleTrail.TrailShader, ShaderCache.HeatHazeShader };
+                string[] names = { SmokeCompositeShaderAssetName, "PlumeCore", "TrailCapsules", "HeatHaze", "AltitudeMist" };
+                Shader[] old = { ShaderCache.SmokeCompositeShader, ShaderCache.PlumeCoreShader, CapsuleTrail.TrailShader, ShaderCache.HeatHazeShader, ShaderCache.AltitudeMistShader };
                 Shader[] fresh = new Shader[names.Length];
                 for (int i = 0; i < names.Length; i++)
                 {
@@ -219,6 +223,7 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
                 ShaderCache.PlumeCoreShader = fresh[1];
                 CapsuleTrail.TrailShader = fresh[2];
                 ShaderCache.HeatHazeShader = fresh[3];
+                ShaderCache.AltitudeMistShader = fresh[4];
 
                 RenderTexture oldNoise = ShaderCache.NoiseTexture, oldWorley = ShaderCache.WorleyTexture;
                 ShaderCache.SmokeVolumeSplatCompute = compute;

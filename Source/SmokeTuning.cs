@@ -154,6 +154,11 @@ namespace RaymarchedPlumeTrails
         public static bool SmokeBeforeClouds = false;      // composite the smoke before the transparent queue: cloud layers (no depth) are then drawn over it
         public static bool PlumeDeflect = true;           // the physical plume is turned by the surface it hits (flame deflector, trench floor)
         public static float PlumeDeflectSpread = 1f;      // how fast the turned flame thickens
+        public static bool AltitudeMist = true;            // liquid engines bloom into a thin mist behind the flame as the air thins (AltitudeMist.cs)
+        public static float AltitudeMistAmount = 1f;
+        public static float AltitudeMistSize = 1f;
+        public static bool AltitudeMistWallManual = false; // off: the wall comes from the engine and the place (AltitudeMist.Character)
+        public static float AltitudeMistWall = 1f;         // by hand: 1 = filled; less = hollow inside, the number is the wall as a share of the radius
         public static bool HeatHaze = true;
         public static float HeatHazeStrength = 0.3f;     // overall, also scaled by throttle and air density
         public static float HeatHazeAmount = 0.1f;        // displacement size
