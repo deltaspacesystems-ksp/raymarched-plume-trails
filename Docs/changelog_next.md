@@ -10,6 +10,7 @@
 - Smoke after the transparent queue by default (both "Over the clouds" options off), brighter and whiter
 - The log says what the emitter does ("[PlumeTrails] emit:" every 5 s) - please attach KSP.log to bug reports
 
+- New: weather layers - the trail is thick and long-lived in moist, cold layers and thin in dry ones (slider "Weather layers").
 - New: "Wide fan high up" opens the mist into a sunlit fan in the upper atmosphere (off by default).
 - The mist no longer shows in vacuum.
 - Nozzles of a cluster share one mist, and the mist is cheaper to draw.
