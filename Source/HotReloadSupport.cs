@@ -76,7 +76,6 @@ namespace RaymarchedPlumeTrails
                 MonoBehaviour component = b;
                 Step(component.GetType().Name, () => UnityEngine.Object.DestroyImmediate(component));      // OnDestroy removes its buffers, buttons, lights
             }
-            Step("Waterfall lights", WaterfallBridge.RestoreLights);
             Step("shadow maps", TrailShadowMaps.Release);
             Step("noise", () =>
             {
