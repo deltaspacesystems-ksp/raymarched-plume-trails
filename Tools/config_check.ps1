@@ -84,6 +84,29 @@ $dll = 'GameData/RaymarchedPlumeTrails/Plugins/RaymarchedPlumeTrails.dll'
 Check ($inCkan.Invoke($null, @("{`"installed_files`": {`"$dll`": `"RaymarchedPlumeTrails`"}}"))) 'updater: a CKAN install is not recognised'
 Check (-not $inCkan.Invoke($null, @("{`"installed_dlls`": {`"RaymarchedPlumeTrails`": `"$dll`"}}"))) 'updater: a hand-copied mod is taken for a CKAN install'
 
+# 6. the altitude mist: none while the jet is not above the ambient pressure, wider in thinner air, never narrower than the flame it comes out of
+$shape = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist').GetMethod('Shape')
+$wide = 0.0
+foreach ($pr in 1.0, 5.0, 100.0, 1e5) {
+    $a = [object[]]@([single]1.2, [single]$pr, [single]0.7, [single]5.0, [single]1.0, [single]0, [single]0, [single]0, [single]0, [single]0, [single]0)
+    $null = $shape.Invoke($null, $a)          # r0, rb, x0, lb, length, strength come back in $a[5..10]
+    Check ($a[6] -ge $a[5] -and $a[6] -ge $wide -and $a[6] -le 80 -and $a[9] -gt $a[7]) "mist shape at Pe/Pa $pr (r0 $($a[5]), bloom $($a[6]), length $($a[9]))"
+    Check (($a[10] -gt 0) -eq ($pr -gt 1.3)) "mist strength at Pe/Pa $pr is $($a[10])"
+    $wide = $a[6]
+}
+
+$like = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist').GetMethod('Character')
+function Mist($pr, $water, $near, $humid, $temp) {
+    $a = [object[]]@([single]$pr, [single]$water, [int]$near, [single]$humid, [single]$temp, $false, [single]0, [single]0, [single]0)
+    $null = $like.Invoke($null, $a)
+    @{ wall = $a[6]; density = $a[7]; ice = $a[8] }
+}
+$low = Mist 2 0.3 0 0 280; $high = Mist 100 0.3 0 0 210; $cluster = Mist 100 0.3 8 0 210; $lox = Mist 100 0.96 0 0 210
+Check ($high.wall -lt $low.wall -and $high.wall -ge 0.08 -and $low.wall -le 1) "mist is hollower at a higher Pe/Pa ($($low.wall) -> $($high.wall))"
+Check ($cluster.wall -gt $high.wall) "a cluster fills the mist ($($high.wall) -> $($cluster.wall))"
+Check ($low.ice -eq 0 -and $high.ice -gt 0 -and $lox.ice -gt $high.ice) "ice only in cold air, more with more water ($($low.ice), $($high.ice), $($lox.ice))"
+Check ($lox.density -gt $high.density) "a hydrogen engine makes more mist than a kerosene one ($($high.density), $($lox.density))"
+
 $hider = $mod.GetType('RaymarchedPlumeTrails.StockSmokeHider')
 function Particle($names) { $hider.GetMethod('IsSmokeParticle').Invoke($null, [object[]]@(,[string[]]$names)) }
 function Effect($name) { $hider.GetMethod('IsSmokeEffect').Invoke($null, [object[]]@($name)) }
@@ -93,6 +116,13 @@ Check ((Effect 'smoke') -and (Effect 'exitSmoke') -and -not (Effect 'vaporCone')
 
 $patch = Get-Content "$PSScriptRoot\..\GameData\RaymarchedPlumeTrails\Patches\engine_switch.cfg" -Raw
 Check ($patch -match 'name = ModuleRaymarchedPlumeTrails' -and $mod.GetType('RaymarchedPlumeTrails.ModuleRaymarchedPlumeTrails')) 'the engine switch patch names a module of the DLL'
+
+# two nozzles side by side share a mist; one far away or pointing elsewhere has its own
+$v = { param($x, $y, $z) [UnityEngine.Vector3]::new($x, $y, $z) }
+$pos = [UnityEngine.Vector3[]]@((& $v 0 0 0), (& $v 1.5 0 0), (& $v 20 0 0), (& $v 0 0 1))
+$axis = [UnityEngine.Vector3[]]@((& $v 0 -1 0), (& $v 0 -1 0), (& $v 0 -1 0), (& $v 1 0 0))
+$label = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist').GetMethod('Group').Invoke($null, [object[]]@($pos, $axis, [single[]]@(1, 1, 1, 1), [int]4))
+Check (($label -join ',') -eq '0,0,2,3') "nozzle groups of the mist ($($label -join ','))"
 
 if ($fail.Count) { $fail | ForEach-Object { "FAIL: $_" }; throw "config check failed ($($fail.Count))" }
 "config check ok: $($kinds.Count) kinds, $($docKeys.Count) RPT_ENGINE keys, $($named.Count) settings in the window, docs and code agree"
