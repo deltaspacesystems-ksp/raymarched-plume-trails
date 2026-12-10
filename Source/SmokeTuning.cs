@@ -491,7 +491,7 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailTailDensity = 0.12f;    // how dense that smoke is at burnout, as a share of the burning trail (it fades to nothing)
         public static float NewTrailRootWidth = 0.6f;       // the width of the root at the nozzle, as a share of the nozzle radius (1 = the old, wider root that could swell out over the bell)
         public static bool NewTrailRoot = true;            // the new trail grows out of the flame (a tapering root from inside the flame) instead of starting as a round cap below it
-        public static bool HideStockSmoke = true;           // with the new trail on: hides the particle smoke the engine parts bring themselves (the thread between the flame and our trail)
+        public static bool HideStockSmoke = true;           // with the new trail on: the engines' own smoke is not drawn (stock, SmokeScreen, Waterfall)
         public static bool HideOldTrail = true;             // hides the old trail (puffs) only: the pad, the plumes, the explosions and the new trail stay
         public static float NewTrailMaxRadius = 45f;        // the radius the smoke grows to (m)
         public static float NewTrailGrowTau = 6f;          // the time of growth (s)

@@ -21,6 +21,7 @@ namespace RaymarchedPlumeTrails
         private static FieldInfo fAllFX;            // List<WaterfallEffect>
         private static FieldInfo fEngineId;         // string
         private static FieldInfo fEffRenderers;     // WaterfallEffect.effectRenderers : List<Renderer>
+        private static FieldInfo fEffName;          // WaterfallEffect.name
         private static bool failedLogged;
 
         // THE LIGHT OF THE FLAME as Waterfall itself drives it: its flame effects carry point lights (a "Light" object with a LIGHT module and light modifiers on the
@@ -89,7 +90,7 @@ namespace RaymarchedPlumeTrails
                     Type effType = la.assembly.GetType("Waterfall.WaterfallEffect");
                     const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
                     if (fxType != null) { fAllFX = fxType.GetField("allFX", F); fEngineId = fxType.GetField("engineID", F); }
-                    if (effType != null) fEffRenderers = effType.GetField("effectRenderers", F);
+                    if (effType != null) { fEffRenderers = effType.GetField("effectRenderers", F); fEffName = effType.GetField("name", F); }
                     break;
                 }
                 Debug.Log("[PlumeTrails] Waterfall integration: " + (Available ? "available" : "Waterfall not found or changed"));
@@ -153,6 +154,27 @@ namespace RaymarchedPlumeTrails
             catch (Exception) { }
             lookCache[module] = new KeyValuePair<float, FlameLook>(Time.time, look);
             return look;
+        }
+
+        private static bool IsSmoke(object effect) { return fEffName != null && StockSmokeHider.IsSmokeEffect(fEffName.GetValue(effect) as string); }
+
+        // the renderers of the smoke effects of every Waterfall module of a part (StockSmokeHider)
+        public static void CollectSmoke(Part part, List<Renderer> into)
+        {
+            Resolve();
+            if (!Available || fAllFX == null || fEffRenderers == null) return;
+            for (int i = 0; i < part.Modules.Count; i++)
+            {
+                PartModule m = part.Modules[i];
+                IEnumerable effects = m != null && m.GetType() == fxType ? fAllFX.GetValue(m) as IEnumerable : null;
+                if (effects == null) continue;
+                foreach (object eff in effects)
+                {
+                    IList renderers = IsSmoke(eff) ? fEffRenderers.GetValue(eff) as IList : null;
+                    if (renderers == null) continue;
+                    foreach (object r in renderers) if (r is Renderer) into.Add((Renderer)r);
+                }
+            }
         }
 
         // Switches the flame models of a Waterfall module on or off WITHOUT touching its own bookkeeping (forceRenderingOff only

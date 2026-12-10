@@ -101,8 +101,7 @@ namespace RaymarchedPlumeTrails
                     CapsuleTrail.TrailPhase.Independent);
                 if (SmokeTuning.NewTrailRoot) JetCurve(vessel, forward, position, spawn, CapsuleTrail.HeadPoints, jetPts);
                 else { jetPts.Clear(); jetPts.Add(spawn); }
-                if (trail.TrySetHead(n.key, jetPts, Mathf.Min(n.nozzleRadius, startRadius), n.capRadius, density, n.glow * (0.25f * fade * (1f - age)), startRadius, true))
-                    StockSmokeHider.ReportReplacement(n.part.flightID);
+                trail.TrySetHead(n.key, jetPts, Mathf.Min(n.nozzleRadius, startRadius), n.capRadius, density, n.glow * (0.25f * fade * (1f - age)), startRadius, true);
             }
             for (int i = 0; i < solidNozzlesGone.Count; i++) solidNozzles.Remove(solidNozzlesGone[i]);
         }

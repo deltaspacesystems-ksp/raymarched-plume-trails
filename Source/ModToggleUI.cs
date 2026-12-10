@@ -480,7 +480,7 @@ namespace RaymarchedPlumeTrails
             SmokeTuning.NewTrailGlow = SSlider("Glow at the nozzle", SmokeTuning.NewTrailGlow, 0f, 4f, SmokeTuning.NewTrailGlow.ToString("F2"), "How brightly the flame lights the smoke next to the nozzle. Does not change the light on the ground.");
             SmokeTuning.NewTrailRoot = STog(SmokeTuning.NewTrailRoot, "Smoke grows out of the flame", "The exhaust leaves along the nozzle and curls into the path of a turning rocket.");
             SmokeTuning.NewTrailShadow = STog(SmokeTuning.NewTrailShadow, "Shadow on the ground", "The trail casts a shadow on the ground and the buildings.");
-            SmokeTuning.HideStockSmoke = STog(SmokeTuning.HideStockSmoke, "Hide the engines' own particle smoke", "Many engines bring their own smoke, which would hang between the flame and the trail.");
+            SmokeTuning.HideStockSmoke = STog(SmokeTuning.HideStockSmoke, "Hide the engines' own smoke", "Stock, SmokeScreen and Waterfall smoke is not drawn, on any engine.");
             SmokeTuning.EveCloudOcclusion = STog(SmokeTuning.EveCloudOcclusion > 0.5f, "Clouds hide smoke behind them", "With EVE's raymarched clouds: smoke that is behind a cloud is covered by it, instead of lying over the cloud.") ? 1f : 0f;
             GUI.enabled = ModSettings.Enabled;
 

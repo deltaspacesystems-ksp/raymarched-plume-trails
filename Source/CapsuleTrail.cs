@@ -27,10 +27,6 @@ namespace RaymarchedPlumeTrails
 
         private static CapsuleTrail instance;
 
-        internal static bool IsTrailRenderer(Renderer renderer)
-        {
-            return instance != null && instance.mr == renderer;
-        }
         // what the shadow maps draw: the material, the block that holds the segment buffers, and how many segments there are this frame
         internal bool TryGetShadowInput(out Material material, out MaterialPropertyBlock block, out int count)
         {
