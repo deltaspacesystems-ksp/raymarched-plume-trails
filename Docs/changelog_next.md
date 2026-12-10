@@ -9,3 +9,5 @@
 - Fix: a staged-away burnt-out booster no longer starts to smoke again
 - Smoke after the transparent queue by default (both "Over the clouds" options off), brighter and whiter
 - The log says what the emitter does ("[PlumeTrails] emit:" every 5 s) - please attach KSP.log to bug reports
+
+- New: a "Plume Trails" On / Off switch in the right-click menu of every engine, in the editor and in flight (needs ModuleManager).
