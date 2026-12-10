@@ -18,7 +18,7 @@ namespace RaymarchedPlumeTrails
         // cone (at 1.3 the edge of the capsule was the edge of the smoke: straight, "cut" sides)
         public const float Inflate = 1.6f;           // 64 blocks x 8 chunks x 8 segments (the shader keeps a 64 bit mask of blocks)
         internal enum TrailPhase { Independent, Nozzle, Group }
-        private struct Node { public Vector3d rel; public float r0; public float t; public float dens; public int chain; public Vector3d jetDir; public TrailJet jet; public float jetPush; public PlumeKind kind; public TrailPhase phase; public float expansionScale; public float window; public float enclose; public Vector3 wind; public float shear; }
+        private struct Node { public Vector3d rel; public float r0; public float t; public float dens; public int chain; public Vector3d jetDir; public TrailJet jet; public float jetPush; public PlumeKind kind; public TrailPhase phase; public float expansionScale; public float window; public float enclose; public Vector3 wind; public float shear; public float stay; }
 
         // how the smoke leaves its nozzle: the direction (world) and the jet that carries it on (see TrailJet); push scales the jet (0 = the smoke stays where it is born)
         // window (s): a strand of one nozzle in a group is drawn up to this age, the common column of a group from this age on (0 for a lone nozzle);
@@ -173,6 +173,8 @@ namespace RaymarchedPlumeTrails
             }
             lastPush[chain] = now;
 
+            float spread, weatherDens, stay;
+            WeatherAt(rel, out spread, out weatherDens, out stay);
             Node sample = new Node
             {
                 rel = rel,
@@ -180,7 +182,8 @@ namespace RaymarchedPlumeTrails
                 shear = !body.atmosphere ? 0f : 0.35f + 1.3f * Smooth1D((float)(rel.magnitude / 170.0), 41),      // how fast this stretch comes apart: turbulence is patchy
                 r0 = startRadius > 0f ? startRadius : StartRadius(radius),
                 t = now,
-                dens = density,
+                dens = density * weatherDens,
+                stay = stay,
                 chain = chain,
                 jetDir = motion.push > 0f ? toBody * (Vector3d)motion.direction.normalized : Vector3d.zero,
                 jet = motion.jet,
@@ -189,7 +192,7 @@ namespace RaymarchedPlumeTrails
                 enclose = motion.enclose,
                 kind = kind,
                 phase = phase,
-                expansionScale = expansionScale
+                expansionScale = expansionScale * spread
             };
 
             Node last, previousTip;
@@ -297,6 +300,9 @@ namespace RaymarchedPlumeTrails
             }
             h.n = Mathf.Min(pts.Count, HeadPoints);
             for (int i = 0; i < h.n; i++) h.pts[i] = inv * ((Vector3d)pts[pts.Count - h.n + i] - body.position);
+            float spread, weatherDens, stay;
+            WeatherAt(h.pts[h.n - 1], out spread, out weatherDens, out stay);
+            density *= weatherDens;
             // the shader draws a capsule 1.6x wider than its radius: at the full nozzle radius the root swelled out over the bell of the engine (the smoke "through the engine")
             h.rRoot = Mathf.Max(nozzleRadius * SmokeTuning.NewTrailRootWidth, 0.3f); h.rTip = startRadius > 0f ? startRadius : StartRadius(radius); h.dens = density; h.flame = flame;
             glowCol = glow;
@@ -413,7 +419,32 @@ namespace RaymarchedPlumeTrails
             return d;
         }
 
-        private static float LifeOf(Node node) { return Mathf.Max(SmokeTuning.NewTrailLife * SmokeTuning.TrailPersistence(node.kind), 3f); }
+        private static float LifeOf(Node node) { return Mathf.Max(SmokeTuning.NewTrailLife * SmokeTuning.TrailPersistence(node.kind) * node.stay, 3f); }
+
+        // WEATHER LAYERS. wet 0..1 of the layer, temperature of the air (K): moist air spreads the smoke into a thicker column that stays, dry air
+        // takes it away; moist AND cold freezes into ice crystals, which stay the longest (a contrail). The factors are a visual choice.
+        public static void Weather(float wet, float temperature, float amount, out float spread, out float dens, out float stay)
+        {
+            float ice = Mathf.Clamp01((250f - temperature) / 30f) * wet;
+            spread = Mathf.Lerp(1f, Mathf.Lerp(0.75f, 1.15f, wet) + 0.15f * ice, amount);
+            dens = Mathf.Lerp(1f, Mathf.Lerp(0.7f, 1.15f, wet) + 0.2f * ice, amount);
+            stay = Mathf.Lerp(1f, Mathf.Lerp(0.6f, 1.2f, wet) + 1.3f * ice, amount);
+        }
+
+        // KSP has no weather: layers about 2 km thick, drawn anew for every day, over worlds with oceans. Nothing changes below 500 m (the pad),
+        // and the layers end above the tropopause (the stratosphere is dry and even): fading between 10 and 4 kPa, on the Earth about 16 to 22 km.
+        private void WeatherAt(Vector3d rel, out float spread, out float dens, out float stay)
+        {
+            spread = dens = stay = 1f;
+            if (!body.atmosphere || !body.ocean) return;
+            double altitude = rel.magnitude - body.Radius;
+            float amount = Mathf.Clamp01(SmokeTuning.NewTrailWeather) * Mathf.InverseLerp(500f, 2000f, (float)altitude)
+                         * Mathf.InverseLerp(4f, 10f, (float)body.GetPressure(altitude));
+            if (amount <= 0f) return;
+            double day = System.Math.Floor(Planetarium.GetUniversalTime() / System.Math.Max(body.solarDayLength, 1.0));
+            float wet = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.3f, 0.7f, Smooth1D((float)(altitude / 2000.0 + (day % 1000.0) * 7.31), 73)));
+            Weather(wet, (float)body.GetTemperature(altitude), amount, out spread, out dens, out stay);
+        }
 
         // the soot of a kind's smoke at an age: full where it leaves the engine, diluted by the air as it ages
         private static float SootAt(PlumeKind kind, float age)

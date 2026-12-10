@@ -231,6 +231,7 @@ namespace RaymarchedPlumeTrails
             Sec(Trail, "Motion");
             Slider("NewTrailJetPush", "Throw of the jet", "How far the exhaust carries the fresh smoke before it slows down. 1 = as the physics says, 0 = off.", 0f, 2f);
             Slider("NewTrailWind", "Wind", "Winds at different heights bend old smoke into zig-zags. 0 = no wind.", 0f, 8f, " m/s");
+            Slider("NewTrailWeather", "Weather layers", "From 1 km up to the tropopause, moist and cold layers make the trail thicker and long-lived, dry ones thin and short-lived. They change from day to day; only on worlds with oceans. 0 = off.", 0f, 1f);
             Slider("NewTrailRise", "Heat lift", "How fast the heat lifts the smoke.", 0f, 3f, " m/s");
             Slider("NewTrailTailSeconds", "After a booster burns out: for", "A faint trail of smoke after a solid booster burns out. 0 = none.", 0f, 90f, " s");
             Slider("NewTrailTailDensity", "After a booster burns out: how thick", "Its thickness, as a share of the burning trail.", 0.02f, 0.5f, "", true);
