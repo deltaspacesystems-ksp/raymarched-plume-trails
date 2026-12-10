@@ -223,11 +223,33 @@ namespace RaymarchedPlumeTrails
 
         private float nextBadPlaceLog;
 
+        // after the last element that is not greater
+        internal static void InsertSorted<T>(List<T> list, T item, System.Comparison<T> compare)
+        {
+            int lo = 0, hi = list.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if (compare(list[mid], item) <= 0) lo = mid + 1; else hi = mid;
+            }
+            list.Insert(lo, item);
+        }
+
+        // keeps the order of what stays
+        private static void DropExpired(List<Node> list, float now)
+        {
+            int kept = 0;
+            for (int i = 0; i < list.Count; i++)
+                if (now - list[i].t <= LifeOf(list[i])) list[kept++] = list[i];
+            list.RemoveRange(kept, list.Count - kept);
+        }
+
         private void CommitNode(Node sample)
         {
             nodes.Add(sample);
             latestNode[sample.chain] = sample;
-            nodeOrderDirty = true;
+            // a node is laid almost every frame: put in its place, the sorted list is not sorted again (thousands of copies of a big struct)
+            if (!nodeOrderDirty) InsertSorted(renderNodes, sample, nodeOrder);
             if (nodes.Count > 2500) Thin();
         }
 
@@ -555,14 +577,9 @@ namespace RaymarchedPlumeTrails
             foreach (int emitter in deadEmitters) EndChain(emitter, "not pushed for 0.3 s");
 
             // Different fuels dissipate at different ages; expired nodes need not be a list prefix.
-            int kept = 0;
-            for (int i = 0; i < nodes.Count; i++)
-                if (now - nodes[i].t <= LifeOf(nodes[i])) nodes[kept++] = nodes[i];
-            if (kept < nodes.Count)
-            {
-                nodes.RemoveRange(kept, nodes.Count - kept);
-                nodeOrderDirty = true;
-            }
+            int before = nodes.Count;
+            DropExpired(nodes, now);
+            if (nodes.Count < before && !nodeOrderDirty) DropExpired(renderNodes, now);
             if (nodes.Count < 1) { if (mr != null) { mr.enabled = false; SmokeRenderRegistry.SetActive(mr, false); } return; }
             Ensure();
 
