@@ -19,6 +19,9 @@ namespace RaymarchedPlumeTrails
         private readonly HashSet<Renderer> hidden = new HashSet<Renderer>();
         private readonly List<Renderer> found = new List<Renderer>();
         private float nextScan;
+        // whether a particle renderer is smoke: its names are read once (reading a name allocates, and the scan comes round every second)
+        private readonly Dictionary<ParticleSystemRenderer, bool> isSmoke = new Dictionary<ParticleSystemRenderer, bool>();
+        private readonly List<ParticleSystemRenderer> particles = new List<ParticleSystemRenderer>();
 
         private static bool Has(string name, string[] words)
         {
@@ -57,11 +60,17 @@ namespace RaymarchedPlumeTrails
                     if (part == null || part.FindModuleImplementing<ModuleEngines>() == null) continue;
                     ModuleRaymarchedPlumeTrails onOff = part.FindModuleImplementing<ModuleRaymarchedPlumeTrails>();
                     int first = found.Count;
-                    foreach (ParticleSystemRenderer r in part.GetComponentsInChildren<ParticleSystemRenderer>(true))
+                    part.GetComponentsInChildren(true, particles);
+                    foreach (ParticleSystemRenderer r in particles)
                     {
-                        chain.Clear();
-                        for (Transform x = r.transform; x != null && x != part.transform; x = x.parent) chain.Add(x.name);
-                        if (IsSmokeParticle(chain.ToArray())) found.Add(r);
+                        bool smoke;
+                        if (!isSmoke.TryGetValue(r, out smoke))
+                        {
+                            chain.Clear();
+                            for (Transform x = r.transform; x != null && x != part.transform; x = x.parent) chain.Add(x.name);
+                            isSmoke[r] = smoke = IsSmokeParticle(chain.ToArray());
+                        }
+                        if (smoke) found.Add(r);
                     }
                     WaterfallBridge.CollectSmoke(part, found);
                     // the mod is switched off on this engine: its own smoke is shown again
@@ -87,7 +96,8 @@ namespace RaymarchedPlumeTrails
             if (!on) { if (hidden.Count > 0) RestoreAll(); return; }
             if (Time.time >= nextScan)
             {
-                nextScan = Time.time + 0.5f;
+                nextScan = Time.time + 1f;
+                if (isSmoke.Count > 4000) isSmoke.Clear();      // renderers of vessels long gone
                 Scan();
                 // what has left a vessel (smoke still hanging where a booster was) is in the set from before and stays off
                 hidden.RemoveWhere(r => r == null);
