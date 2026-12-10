@@ -16,6 +16,9 @@ namespace RaymarchedPlumeTrails
         {
             public int id;
             public readonly Dictionary<int, int> nozzleKeys = new Dictionary<int, int>();
+            // nozzles that have stopped, and when each one was lit again (Time.time)
+            public readonly HashSet<int> stopped = new HashSet<int>();
+            public readonly Dictionary<int, float> relit = new Dictionary<int, float>();
             public float throttle;
             public HashSet<uint> partIds;
             public readonly List<EngineSample> samples = new List<EngineSample>();
@@ -52,6 +55,20 @@ namespace RaymarchedPlumeTrails
         private void EndGroup(TrackedGroup g)
         {
             foreach (int key in g.nozzleKeys.Values) CapsuleTrail.Instance.EndChain(key, "the engine group is gone");
+        }
+
+        // An engine that stopped ends its trail in the same tick: lit again it starts a new one, and the gap stays a gap (waiting for the emitter
+        // to time out joined the two across a quick off and on). A solid nozzle is left to SrbTailOff, which goes on smoking on the same chain.
+        private void EndStopped(TrackedGroup g, bool emitting)
+        {
+            foreach (KeyValuePair<int, int> nozzle in g.nozzleKeys)
+            {
+                bool firing = false;
+                for (int i = 0; emitting && !firing && i < g.samples.Count; i++) firing = g.samples[i].nozzleId == nozzle.Key;
+                if (firing || solidNozzles.ContainsKey(nozzle.Key)) continue;
+                CapsuleTrail.Instance.EndChain(nozzle.Value, "the engine stopped");
+                g.stopped.Add(nozzle.Key);
+            }
         }
 
         private void LogIgnition(int firingNozzles)
@@ -288,7 +305,9 @@ namespace RaymarchedPlumeTrails
             trailMerges.Update(trailCandidates, CapsuleTrail.Instance, ref nextTrailKey);
             foreach (TrackedGroup g in trackedGroups)
             {
-                if (!canSpawn || g.samples.Count == 0 || g.throttle < minThrottle) continue;
+                bool emitting = canSpawn && g.samples.Count > 0 && g.throttle >= minThrottle;
+                EndStopped(g, emitting);
+                if (!emitting) continue;
                 groupsEmitting++;
                 EmitGroup(g, g.samples, g.throttle, sizeMultiplier);
             }
@@ -541,6 +560,15 @@ namespace RaymarchedPlumeTrails
                 float startRadius = Mathf.Max(capR1 * 1.6f, 1.2f);
                 // THE JET of this nozzle, taken on where the smoke starts (the end of the flame): it moves through the air with the exhaust speed added to the speed of the rocket
                 CapsuleTrail.TrailMotion motion = JetMotion(airVelocity, nozzleForward, exhaustSpeed, nozzle.nozzleDiameter * 0.5f, Vector3.Distance(nozzle.position, nozzleSpawn), push);
+                // LIT AGAIN IN FLIGHT: the jet throws fresh smoke back as far as a couple of hundred metres, into the stretch flown with the engine off.
+                // The throw grows with the distance flown since the engine was lit, so the gap stays empty. (Standing still there is no gap to keep.)
+                float relitAt;
+                if (g.stopped.Remove(nozzle.nozzleId)) g.relit[nozzle.nozzleId] = Time.time;
+                if (g.relit.TryGetValue(nozzle.nozzleId, out relitAt))
+                {
+                    float flown = speed * (Time.time - relitAt) / Mathf.Max(motion.jet.MaxTravel, 1f);
+                    motion.push *= Mathf.Lerp(1f, Mathf.Clamp01(flown), Mathf.InverseLerp(5f, 30f, speed));
+                }
                 bool merge = trailMerges.AddSample(nozzle.nozzleId, nozzle.kind, nozzleSpawn, ref motion, capD1, startRadius);
                 bool flameOn = g.smoothFlame > 0.5f;
                 trail.Push(nozzleKey, vessel.mainBody, nozzleSpawn, capR1, capD1, false, startRadius, motion, nozzle.kind,
