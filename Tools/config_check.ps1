@@ -84,6 +84,13 @@ $dll = 'GameData/RaymarchedPlumeTrails/Plugins/RaymarchedPlumeTrails.dll'
 Check ($inCkan.Invoke($null, @("{`"installed_files`": {`"$dll`": `"RaymarchedPlumeTrails`"}}"))) 'updater: a CKAN install is not recognised'
 Check (-not $inCkan.Invoke($null, @("{`"installed_dlls`": {`"RaymarchedPlumeTrails`": `"$dll`"}}"))) 'updater: a hand-copied mod is taken for a CKAN install'
 
+$hider = $mod.GetType('RaymarchedPlumeTrails.StockSmokeHider')
+function Particle($names) { $hider.GetMethod('IsSmokeParticle').Invoke($null, [object[]]@(,[string[]]$names)) }
+function Effect($name) { $hider.GetMethod('IsSmokeEffect').Invoke($null, [object[]]@($name)) }
+Check ((Particle 'fx_smokeTrail_light(Clone)') -and (Particle 'smokelaunch(Clone)', 'thrustTransform')) 'stock and SmokeScreen smoke is hidden'
+Check (-not (Particle 'fx_exhaustSparks_flameout_2(Clone)', 'smokePoint')) 'sparks and flames stay'
+Check ((Effect 'smoke') -and (Effect 'exitSmoke') -and -not (Effect 'vaporCone') -and -not (Effect 'plume')) 'only the smoke effects of Waterfall are hidden'
+
 $patch = Get-Content "$PSScriptRoot\..\GameData\RaymarchedPlumeTrails\Patches\engine_switch.cfg" -Raw
 Check ($patch -match 'name = ModuleRaymarchedPlumeTrails' -and $mod.GetType('RaymarchedPlumeTrails.ModuleRaymarchedPlumeTrails')) 'the engine switch patch names a module of the DLL'
 
