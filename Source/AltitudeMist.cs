@@ -28,7 +28,7 @@ namespace RaymarchedPlumeTrails
             public MeshRenderer mr;
             public Material mat;
             public MaterialPropertyBlock mb = new MaterialPropertyBlock();
-            public float seen, seed, flameEnd, flameRadius, strength, wall, ice;
+            public float seen, seed, flameEnd, flameRadius, strength, wall, ice, fan;
         }
 
         private readonly Dictionary<long, Mist> mists = new Dictionary<long, Mist>();
@@ -52,6 +52,26 @@ namespace RaymarchedPlumeTrails
             lb = Mathf.Max(3f * rb, 4f * de);
             length = x0 + lb + 9f * rb;
             strength = Mathf.Clamp01((pr - 1.3f) / 3f);
+        }
+
+        // Where the mist is at all. air: 1 inside the atmosphere, fading out at its top (no mist in vacuum). fan: how far the upper-atmosphere
+        // fan is open - from 2 kPa of air pressure in an atmosphere as deep as Kerbin's (70 km), from 0.1 kPa in one as deep as the Earth's
+        // (140 km, about 48 km up), in between by the depth; fully open at a fifth of that pressure.
+        public static void Air(double altitude, double depth, double pressure, out float air, out float fan)
+        {
+            air = depth > 0.0 ? Mathf.Clamp01((float)((depth - altitude) / (0.15 * depth))) : 0f;
+            float start = 2000f * Mathf.Pow(0.05f, Mathf.Clamp01((float)((depth - 70000.0) / 70000.0)));
+            fan = air > 0f ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(Mathf.Log10(start), Mathf.Log10(start / 5f), Mathf.Log10(Mathf.Max((float)pressure, 1f)))) : 0f;
+        }
+
+        // the shape of Shape() opened into a fan: much wider, shorter for its width, and widening on behind the flare (slope)
+        public static void Fan(float fan, float de, float x0, ref float rb, ref float lb, ref float length, out float slope)
+        {
+            slope = Mathf.Lerp(0.08f, 0.4f, fan);
+            if (fan <= 0f) return;
+            rb = Mathf.Lerp(rb, Mathf.Min(3f * rb + 6f * de, 250f), fan);
+            lb = Mathf.Max(3f * rb, 4f * de);
+            length = x0 + lb + Mathf.Lerp(9f, 4f, fan) * rb;
         }
 
         // WHAT THE MIST IS LIKE comes from the engine and the place:
@@ -142,7 +162,7 @@ namespace RaymarchedPlumeTrails
                 for (int vi = 0; vi < loaded.Count; vi++)
                 {
                     Vessel v = loaded[vi];
-                    if (v == null || v.packed) continue;
+                    if (v == null || v.packed || !v.mainBody.atmosphere || v.altitude >= v.mainBody.atmosphereDepth) continue;
                     burning.Clear();
                     EngineClusterUtils.EnumerateEngines(v, (part, engine, prof, fx) => Collect(v, part, engine, prof, fx, now));
                     DrawVessel(v, now);
@@ -179,7 +199,7 @@ namespace RaymarchedPlumeTrails
             ModuleEngines engine = n.engine;
             double ispVac = System.Math.Max(engine.atmosphereCurve.Evaluate(0f), 50f);
             double thrust = engine.maxThrust * 1000.0 / engine.thrustTransforms.Count;
-            double pa = v.mainBody != null && v.mainBody.atmosphere ? v.staticPressurekPa * 1000.0 : 0.0;
+            double pa = v.staticPressurekPa * 1000.0;
             PlumeState s = PlumePhysics.Compute(new EngineSpec
             {
                 kind = PlumeCore.Kind(n.prof.kind),
@@ -255,14 +275,17 @@ namespace RaymarchedPlumeTrails
 
             // KSP has no humidity: taken as moist air near the sea of a world that has one, drying out with height
             CelestialBody body = v.mainBody;
-            float humidity = body.atmosphere && body.ocean
+            float humidity = body.ocean
                 ? Mathf.Exp(-Mathf.Max((float)v.altitude, 0f) / Mathf.Max(0.05f * (float)body.atmosphereDepth, 1f)) : 0f;
             float wall, density, ice;
             Character(pr, water, members - 1, humidity, (float)v.atmosphericTemperature, lead.prof.nozzle == NozzleType.Aerospike, out wall, out density, out ice);
             if (SmokeTuning.AltitudeMistWallManual) wall = SmokeTuning.AltitudeMistWall;
 
+            float air, fan;
+            Air(v.altitude, body.atmosphereDepth, v.staticPressurekPa * 1000.0, out air, out fan);
+            if (!SmokeTuning.AltitudeMistFan) fan = 0f;
             // (the root of the number: one mist stands for several that would have lain over one another)
-            strength *= density * Mathf.Sqrt(members) * SmokeTuning.AltitudeMistAmount * throttle;
+            strength *= air * density * Mathf.Sqrt(members) * SmokeTuning.AltitudeMistAmount * throttle;
             if (strength < 0.01f) return;
 
             long key = burning[first];
@@ -270,7 +293,7 @@ namespace RaymarchedPlumeTrails
             if (!mists.TryGetValue(key, out m) || m.go == null)
             {
                 m = Create();
-                m.flameEnd = x0; m.flameRadius = r0; m.wall = wall; m.ice = ice;
+                m.flameEnd = x0; m.flameRadius = r0; m.wall = wall; m.ice = ice; m.fan = fan;
                 mists[key] = m;
             }
             // the flame flickers and its measure jumps with it: eased, and the mist comes and goes over half a second
@@ -280,18 +303,23 @@ namespace RaymarchedPlumeTrails
             m.strength = Mathf.Lerp(m.strength, strength, ease);
             m.wall = Mathf.Lerp(m.wall, wall, ease);          // an engine of the cluster that goes out changes it gradually
             m.ice = Mathf.Lerp(m.ice, ice, ease);
+            m.fan = Mathf.Lerp(m.fan, fan, ease);
             m.seen = now;
             drawn++;
 
-            float rMax = 1.25f * (rb + 0.08f * (length - m.flameEnd));
+            float slope;
+            Fan(m.fan, de, m.flameEnd, ref rb, ref lb, ref length, out slope);
+            float rMax = 1.25f * (rb + slope * (length - m.flameEnd));
             Vector3 right = Vector3.Cross(axis, Mathf.Abs(Vector3.Dot(axis, Vector3.up)) > 0.95f ? Vector3.right : Vector3.up).normalized;
             m.go.transform.position = centre + axis * (length * 0.5f);
             m.go.transform.rotation = Quaternion.LookRotation(Vector3.Cross(axis, right), right);
             m.go.transform.localScale = new Vector3(length, 2f * rMax, 2f * rMax);
-            Fill(m.mb, centre, axis, length, rMax, m.flameRadius, rb, m.flameEnd, lb, m.strength, m.seed,
+            // a fan is a thin shell (unless the wall is set by hand), and it is spread so far that it needs more light to be seen
+            Fill(m.mb, centre, axis, length, rMax, m.flameRadius, rb, m.flameEnd, lb, m.strength * (1f + m.fan), m.seed,
                  // carried downstream; shown slower than the real jet, which would only flicker between frames
-                 (now % 300f) * Mathf.Max(6f * rb, 20f), Mathf.Clamp(Mathf.RoundToInt(40f * SmokeQuality.Current.marchScale), 20, 96), m.wall, m.ice);
-            Light(m.mb, ScattererSun.TintAt(centre), body.atmosphere ? new Color(0.20f, 0.28f, 0.42f) : new Color(0.20f, 0.19f, 0.18f),
+                 (now % 300f) * Mathf.Max(6f * rb, 20f), Mathf.Clamp(Mathf.RoundToInt(40f * SmokeQuality.Current.marchScale), 20, 96),
+                 SmokeTuning.AltitudeMistWallManual ? m.wall : Mathf.Lerp(m.wall, 0.25f, m.fan), m.ice, slope, m.fan);
+            Light(m.mb, ScattererSun.TintAt(centre), new Color(0.20f, 0.28f, 0.42f),
                   flame, Mathf.Max(2.5f * m.flameEnd, 2f * rb));      // a wide bloom is lit further out
             m.mr.SetPropertyBlock(m.mb);
             Show(m, true);
@@ -304,7 +332,7 @@ namespace RaymarchedPlumeTrails
 
         // also used by the offline preview, so that it draws what the game draws
         public static void Fill(MaterialPropertyBlock mb, Vector3 nozzle, Vector3 axis, float length, float rMax, float r0, float rb, float x0, float lb,
-                                float strength, float seed, float flow, int steps, float wall, float ice)
+                                float strength, float seed, float flow, int steps, float wall, float ice, float slope, float glow)
         {
             mb.SetVector("_MistFrame", new Vector4(nozzle.x, nozzle.y, nozzle.z, length));
             mb.SetVector("_MistAxis", new Vector4(axis.x, axis.y, axis.z, rMax));
@@ -312,6 +340,8 @@ namespace RaymarchedPlumeTrails
             mb.SetVector("_MistLook", new Vector4(strength, seed, flow, steps));
             mb.SetFloat("_MistWall", Mathf.Clamp(wall, 0.08f, 1f));
             mb.SetFloat("_MistIce", ice);
+            mb.SetFloat("_MistSlope", slope);
+            mb.SetFloat("_MistGlow", glow);
         }
 
         public static void Light(MaterialPropertyBlock mb, Color sun, Color planet, Color flame, float flameReach)

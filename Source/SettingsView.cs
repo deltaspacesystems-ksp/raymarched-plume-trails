@@ -399,6 +399,7 @@ namespace RaymarchedPlumeTrails
             Slider("AltitudeMistAmount", "Mist density", "How thick that mist is.", 0f, 3f, "", true);
             Slider("AltitudeMistSize", "Mist width", "How wide it spreads.", 0.2f, 4f, "", true);
             Tog("AltitudeMistWallManual", "Set the mist wall by hand", "Off: how hollow the mist is follows the engine, its cluster, the pressure, the altitude and the air.");
+            Tog("AltitudeMistFan", "Wide fan high up", "In the upper atmosphere the mist opens into a wide, hollow fan that shines in the sun.");
             if (SmokeTuning.AltitudeMistWallManual)
                 Slider("AltitudeMistWall", "Mist wall thickness", "1 = filled. Lower: hollow inside, with a wall this share of the radius.", 0.08f, 1f, "", true);
             Tog("HeatHaze", "Heat haze over the nozzle", "The air behind the nozzle shimmers (refraction).");

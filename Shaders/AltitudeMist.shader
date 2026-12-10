@@ -40,6 +40,8 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
             float4 _MistLook;          // strength, seed, time, steps
             float _MistWall;           // thickness of the skin as a share of the radius; 1 = filled, less = hollow inside
             float _MistIce;            // 0..1: how much of the mist is ice crystals
+            float _MistSlope;          // how fast the radius still grows behind the flare (m per m)
+            float _MistGlow;           // 0..1: more sunlight (the upper-atmosphere fan)
             float4 _MistSun;           // rgb = colour of the sunlight at the nozzle
             float4 _MistPlanet;        // rgb = colour of the light the planet throws back (colour * albedo)
             float4 _MistFlame;         // rgb = colour * strength of the flame's light, w = its reach (m)
@@ -61,8 +63,8 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
             float Radius(float x)
             {
                 float r0 = _MistShape.x, rb = _MistShape.y, x0 = _MistShape.z, lb = _MistShape.w;
-                float t = saturate((x - x0) / lb);
-                return lerp(r0, rb, t * t * (3.0 - 2.0 * t)) + 0.08 * max(0.0, x - x0 - 0.6 * lb);
+                float t = saturate((x - x0) / lb), d = max(0.0, x - x0 - 0.4 * lb);
+                return lerp(r0, rb, t * t * (3.0 - 2.0 * t)) + _MistSlope * d * d / (d + 0.4 * lb + 1e-3);      // eased in: no crease where the cone starts
             }
 
             // extinction per metre at x along the axis, (y, z) across it
@@ -157,7 +159,7 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
                     float x = dot(p, ax);
                     float R = Radius(x);
                     float ds = max(0.22 * max(_MistWall, 0.3) * R, 0.7 * (length(p - ax * x) - 1.25 * R));
-                    ds = max(ds, k < 0.5 * budget ? finest : (t1 - t) / max(budget - k, 1.0));
+                    ds = max(ds, k < 0.5 * budget ? min(finest, 0.2 * R) : (t1 - t) / max(budget - k, 1.0));      // never coarser than the mist is narrow (a fan's box is huge)
                     ds = min(ds, t1 - t);
                     float ts = t + ds * jit;
                     p = o + D * ts;
@@ -174,7 +176,7 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
                 float3 mid = O + D * (distAcc / max(distW, 1e-5));
                 float mu = saturate(dot(D, _SmokeSunDir.xyz));
                 // mist scatters forward: brighter against the sun, ice crystals much more so
-                float3 light = _MistSun.rgb * (SunVisible(mid) * (0.62 + (0.55 + 1.2 * _MistIce) * mu * mu * mu * mu)) + 0.03;
+                float3 light = _MistSun.rgb * (SunVisible(mid) * (0.62 + (0.55 + 1.2 * _MistIce) * mu * mu * mu * mu) * (1.0 + _MistGlow)) + 0.03;
                 // PLANETSHINE: the lit planet below, as large as it looks from here; none over the night side
                 if (_SmokeBodyCentre.w > 0.0)
                 {
