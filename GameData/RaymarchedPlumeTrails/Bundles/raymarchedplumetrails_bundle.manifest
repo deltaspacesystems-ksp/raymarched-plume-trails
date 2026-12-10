@@ -1,9 +1,9 @@
 ManifestFileVersion: 0
-CRC: 1686218813
+CRC: 2951928971
 Hashes:
   AssetFileHash:
     serializedVersion: 2
-    Hash: 04f464b9f2a09def6ca4502375d63d2b
+    Hash: f024b4a44e4642a2430be264a39ebd27
   TypeTreeHash:
     serializedVersion: 2
     Hash: d6617f579a21db6914d356f34a6c9a37
@@ -20,4 +20,5 @@ Assets:
 - Assets/RaymarchedPlumeTrails/PlumeCore.shader
 - Assets/RaymarchedPlumeTrails/HeatHaze.shader
 - Assets/RaymarchedPlumeTrails/SmokeComposite.shader
+- Assets/RaymarchedPlumeTrails/AltitudeMist.shader
 Dependencies: []
