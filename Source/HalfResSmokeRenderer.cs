@@ -58,7 +58,6 @@ namespace RaymarchedPlumeTrails
     [DefaultExecutionOrder(100)]
     public class HalfResSmokeRenderer : MonoBehaviour
     {
-        internal static int TrailDrawFrame { get; private set; } = -1;
         private Camera compositeCamera;
         // after transparents, so the smoke sits where its Transparent-queue draw used to
         // Where the smoke is laid over the picture. After the transparent queue (the default) it lies on top of everything transparent, clouds
@@ -348,7 +347,6 @@ namespace RaymarchedPlumeTrails
             buffers.Clear();
             bufferStage.Clear();
             compositeCamera = null;
-            TrailDrawFrame = -1;
 
             foreach (KeyValuePair<Camera, CommandBuffer> pair in shadowBuffers)
             {
@@ -860,7 +858,6 @@ namespace RaymarchedPlumeTrails
                 // shader, which since the shadow-cast pass was added would also blend a
                 // multiply of it over the smoke buffer.
                 cb.DrawRenderer(r, r.sharedMaterial, 0, 0);
-                if (CapsuleTrail.IsTrailRenderer(r)) TrailDrawFrame = Time.frameCount;
             }
 
             if (temporalOn)

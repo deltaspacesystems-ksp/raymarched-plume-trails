@@ -11,3 +11,4 @@
 - The log says what the emitter does ("[PlumeTrails] emit:" every 5 s) - please attach KSP.log to bug reports
 
 - New: a "Plume Trails" On / Off switch in the right-click menu of every engine, in the editor and in flight (needs ModuleManager).
+- "Hide the engines' own smoke" now covers stock, SmokeScreen and Waterfall smoke on every engine, and it no longer comes back when an engine stops or leaves no trail of ours.

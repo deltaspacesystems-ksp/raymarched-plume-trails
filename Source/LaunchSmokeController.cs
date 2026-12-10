@@ -547,8 +547,7 @@ namespace RaymarchedPlumeTrails
                     merge ? CapsuleTrail.TrailPhase.Nozzle : CapsuleTrail.TrailPhase.Independent);
                 if (root) JetCurve(vessel, nozzleForward, centroid + off, nozzleSpawn, CapsuleTrail.HeadPoints, jetPts);
                 else { jetPts.Clear(); jetPts.Add(nozzleSpawn); }
-                if (trail.TrySetHead(nozzleKey, jetPts, nozR1, capR1, capD1, flameRgb * glowK, startRadius, flameOn))
-                    StockSmokeHider.ReportReplacement(nozzle.partId);
+                trail.TrySetHead(nozzleKey, jetPts, nozR1, capR1, capD1, flameRgb * glowK, startRadius, flameOn);
             }
 
         }
