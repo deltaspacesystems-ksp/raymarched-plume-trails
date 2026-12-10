@@ -132,5 +132,10 @@ Check ((FanAt 70000 2100) -eq 0 -and (FanAt 70000 400) -gt 0.99) "the fan on Ker
 Check ((FanAt 140000 110) -eq 0 -and (FanAt 140000 20) -gt 0.99) "the fan on the Earth opens from 0.1 kPa to 0.02 kPa"
 $out = [object[]]@([single]0, [single]1, [single]5, [single]10, [single]30, [single]200, [single]0); $null = $mist.GetMethod('Fan').Invoke($null, $out)
 Check ($out[3] -eq 10 -and $out[5] -eq 200) "a closed fan changes the mist"
+function WeatherOf($wet, $t, $amount) { $o = [object[]]@([single]$wet, [single]$t, [single]$amount, [single]0, [single]0, [single]0); $null = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('Weather').Invoke($null, $o); $o }
+$dry = WeatherOf 0 288 1; $icy = WeatherOf 1 220 1; $off = WeatherOf 1 220 0
+Check ($dry[5] -lt 1 -and $icy[5] -gt 2 -and $icy[3] -gt $dry[3]) "weather layers: dry $($dry[3..5] -join '/'), icy $($icy[3..5] -join '/')"
+Check ($off[3] -eq 1 -and $off[4] -eq 1 -and $off[5] -eq 1) "weather at 0 changes the trail"
+
 if ($fail.Count) { $fail | ForEach-Object { "FAIL: $_" }; throw "config check failed ($($fail.Count))" }
 "config check ok: $($kinds.Count) kinds, $($docKeys.Count) RPT_ENGINE keys, $($named.Count) settings in the window, docs and code agree"

@@ -610,6 +610,7 @@ namespace RaymarchedPlumeTrails
         public static bool NewTrailMergeNozzles = true;     // close nozzles pointing the same way hand over to one common column; off = every nozzle keeps its own trail
         public static float NewTrailJetPush = 1f;          // how hard the jet of a nozzle throws the fresh smoke on: 1 = by the jet law (TrailJet: it also widens it), 0 = it stays where it is born
         public static float NewTrailWind = 2.0f;              // m/s: winds that differ with the altitude bend the old smoke (0 = off)
+        public static float NewTrailWeather = 1f;             // moist and dry layers of the air change the trail laid in them (CapsuleTrail.Weather; 0 = off)
         public static float NewTrailRise = 0.5f;             // m/s: how fast the heat lifts the smoke at first (it slows down with the age)
         public static float NewTrailLively = 1.4f;           // x the wander of the column, and how fast it moves on (0 = frozen where it was laid)
         public static float NewTrailWobble = 0.3f;           // how much the width wanders and the column meanders (0 = a straight machined cone)
