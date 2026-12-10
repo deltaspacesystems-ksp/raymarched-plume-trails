@@ -11,5 +11,6 @@
 - The log says what the emitter does ("[PlumeTrails] emit:" every 5 s) - please attach KSP.log to bug reports
 
 - New: a "Plume Trails" On / Off switch in the right-click menu of every engine, in the editor and in flight (needs ModuleManager).
+- Fix: an engine switched off and on again leaves a gap in its trail instead of a streak across it, and the jet of the relit engine does not throw smoke back into the gap.
 - "Hide the engines' own smoke" now covers stock, SmokeScreen and Waterfall smoke on every engine, and it no longer comes back when an engine stops or leaves no trail of ours.
 - The mod no longer puts lights of its own into the scene (they lit the ground, the ocean and the rocket far too much). The light of the flames now only lights the smoke and the mist, by day and by night.
