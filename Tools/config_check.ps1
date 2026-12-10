@@ -72,5 +72,17 @@ foreach ($prefix in 'TrailDens', 'TrailSize', 'TrailLife', 'TrailSpread', 'Trail
 }
 Check ($named.Count -gt 100) "the settings window names only $($named.Count) settings (the regex lost them?)"
 
+# 5. the updater: when it offers a release, and when it leaves the mod to CKAN
+$updater = $mod.GetType('RaymarchedPlumeTrails.UpdateChecker')
+$newer = $updater.GetMethod('IsNewer', [Reflection.BindingFlags]'NonPublic,Static')
+foreach ($c in @(@('v1.1.0', '1.1.0-beta.3', $true), @('v1.1.0', '1.1.0', $false), @('v1.1.1', '1.1.0', $true), @('v1.1.0', '1.1.1-beta.1', $false),
+                 @('v1.1.0-beta.3', '1.1.0-beta.3', $false), @('V1-RC1', '1.1.0', $false))) {
+    Check ($newer.Invoke($null, @($c[0], $c[1])) -eq $c[2]) "updater: $($c[0]) offered to $($c[1]) should be $($c[2])"
+}
+$inCkan = $updater.GetMethod('IsInCkanRegistry', [Reflection.BindingFlags]'NonPublic,Static')
+$dll = 'GameData/RaymarchedPlumeTrails/Plugins/RaymarchedPlumeTrails.dll'
+Check ($inCkan.Invoke($null, @("{`"installed_files`": {`"$dll`": `"RaymarchedPlumeTrails`"}}"))) 'updater: a CKAN install is not recognised'
+Check (-not $inCkan.Invoke($null, @("{`"installed_dlls`": {`"RaymarchedPlumeTrails`": `"$dll`"}}"))) 'updater: a hand-copied mod is taken for a CKAN install'
+
 if ($fail.Count) { $fail | ForEach-Object { "FAIL: $_" }; throw "config check failed ($($fail.Count))" }
 "config check ok: $($kinds.Count) kinds, $($docKeys.Count) RPT_ENGINE keys, $($named.Count) settings in the window, docs and code agree"

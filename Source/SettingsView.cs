@@ -463,6 +463,8 @@ namespace RaymarchedPlumeTrails
             if (Btn("Measure the light (EVE clouds + scene)", "Saves to PluginData/light_probe (Ctrl+Shift+L). Look down at the ground first.")) LightProbe.Request();
 
             Sec(Developer, "Dumps and reloading");
+            if (Btn("Dump the shape of the Waterfall flames", "Saves to PluginData (flame_dump_*.txt): every renderer, mesh and material of the flame of each engine, and what the ways of measuring give. Press it while the engines burn.")) FlameDump.Run();
+            if (FlameDump.Status.Length > 0) GUILayout.Label("    " + FlameDump.Status);
             if (Btn("Dump the trail geometry + a screenshot", "Saves to PluginData (Ctrl+Shift+T). Press it while the bug is visible.")) TrailDump.Request();
             if (Btn("Reload the shaders from the bundle file", "Ctrl+Shift+B. For development.")) AssetLoader.ReloadShaders();
             if (Btn("Reload the DLL from PluginData/HotReload", "Ctrl+Shift+N. Needs HotReloadKSP. For development.")) HotReloadSupport.Request();
