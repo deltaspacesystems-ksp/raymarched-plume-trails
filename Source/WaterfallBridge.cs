@@ -283,15 +283,21 @@ namespace RaymarchedPlumeTrails
             {
                 IEnumerable effects = fAllFX.GetValue(module) as IEnumerable;
                 if (effects == null) return false;
-                float maxAlong = 0f, maxPerp = 0f;
+                float maxAlong = 0f, maxPerp = 0f, boxAlong = 0f, boxPerp = 0f;
+                bool hasMesh = false;
                 foreach (object eff in effects)
                 {
+                    if (IsSmoke(eff)) continue;      // smoke is not flame
                     IList renderers = fEffRenderers.GetValue(eff) as IList;
                     if (renderers == null) continue;
                     for (int i = 0; i < renderers.Count; i++)
                     {
                         Renderer r = renderers[i] as Renderer;
-                        if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                        if (r == null) continue;
+                        MeshFilter mf = r.GetComponent<MeshFilter>();
+                        Mesh mesh = mf != null ? mf.sharedMesh : null;
+                        hasMesh |= mesh != null;
+                        if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
                         Bounds b = r.bounds;
                         if (b.size.sqrMagnitude < 1e-4f) continue;
                         // a flame belongs to this nozzle if it starts near it (bounds are boxes, so allow some slack)
@@ -299,9 +305,8 @@ namespace RaymarchedPlumeTrails
                         if (b.SqrDistance(nozzle) > slack * slack) continue;
 
                         // the corners of the mesh's own box carried to the world: the world-aligned bounds of a tilted 100 m flame are
-                        // as wide as the flame is long (a 125 m Hammer flame measured 114 m wide, really about 1 m)
-                        MeshFilter mf = r.GetComponent<MeshFilter>();
-                        Mesh mesh = mf != null ? mf.sharedMesh : null;
+                        // as wide as the flame is long (a 125 m Hammer flame measured 114 m wide, really about 1 m). A skinned mesh has only
+                        // those bounds, so it counts only for a flame made of nothing else
                         Bounds lb = mesh != null ? mesh.bounds : b;
                         Matrix4x4 toWorld = mesh != null ? r.localToWorldMatrix : Matrix4x4.identity;
                         Vector3 c = lb.center, e = lb.extents;
@@ -311,13 +316,13 @@ namespace RaymarchedPlumeTrails
                             Vector3 v = toWorld.MultiplyPoint3x4(corner) - nozzle;
                             float along = Vector3.Dot(v, dir);
                             float perp = (v - dir * along).magnitude;
-                            if (along > maxAlong) maxAlong = along;
-                            if (perp > maxPerp) maxPerp = perp;
+                            if (mesh != null) { maxAlong = Mathf.Max(maxAlong, along); maxPerp = Mathf.Max(maxPerp, perp); }
+                            else { boxAlong = Mathf.Max(boxAlong, along); boxPerp = Mathf.Max(boxPerp, perp); }
                         }
                     }
                 }
-                length = maxAlong;
-                width = maxPerp * 2f;
+                length = hasMesh ? maxAlong : boxAlong;
+                width = (hasMesh ? maxPerp : boxPerp) * 2f;
                 return length > 0.2f;
             }
             catch (Exception ex)
