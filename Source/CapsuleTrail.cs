@@ -304,7 +304,7 @@ namespace RaymarchedPlumeTrails
         }
         private Color glowCol;
 
-        // the density of the root along the jet (0 = nozzle, 1 = emission point): with a flame there it starts from nothing (the flame shows, and the bell of the engine is not covered)
+        // the density of the root along the jet (0 = nozzle, 1 = fully open): with a flame there it starts from nothing (the flame shows, and the bell of the engine is not covered)
         private static float JetDensity(float f, bool flame) { return flame ? Mathf.SmoothStep(0f, 1f, f) : Mathf.Lerp(0.3f, 1f, Mathf.SmoothStep(0f, 1f, f)); }
         private static float Heat(float f) { return Mathf.Pow(Mathf.Clamp01(1f - f / 0.7f), 1.3f); }
 
@@ -618,19 +618,28 @@ namespace RaymarchedPlumeTrails
                 geometry.Add(last.position, last.radius, tip, tipRadius,
                     new Vector4(last.fade, 1f, 0.5f * (renderNodes[li].dens + h.dens), 0.5f * (last.firm + 1f)),
                     new Vector4(0f, 0f, last.thin, 1f), new Vector4(last.soot, SootAt(renderNodes[li].kind, 0f), 0f, 0f), last.motion, h.MotionAt(tipRadius, h.renderedTipRadius, frame));
+                // The root runs from the nozzle to the emission point, about 100 m at speed: opened over all of it, the smoke showed only far behind the
+                // flame, as a thin point. With a flame it opens within three of its own radii; the glow of the hot gas keeps the whole root.
+                float rootLength = 0f;
+                for (int k = 0; k + 1 < h.n; k++) rootLength += (float)(h.pts[k + 1] - h.pts[k]).magnitude;
+                float open = Mathf.Max(h.flame ? Mathf.Min(rootLength, 3f * tipRadius) : rootLength, 0.01f);
+                float along = 0f;
                 for (int k = 0; k + 1 < h.n; k++)
                 {
                     float f0 = k / (float)(h.n - 1), f1 = (k + 1) / (float)(h.n - 1);
+                    float o0 = Mathf.Clamp01(along / open);
+                    along += (float)(h.pts[k + 1] - h.pts[k]).magnitude;
+                    float o1 = Mathf.Clamp01(along / open);
                     Vector3 p0 = (Vector3)(h.pts[k] - anchor), p1 = (Vector3)(h.pts[k + 1] - anchor);
                     if ((p1 - p0).sqrMagnitude < 0.0001f) continue;
-                    float taper0 = Mathf.Pow(f0, 0.8f), taper1 = Mathf.Pow(f1, 0.8f);
+                    float taper0 = Mathf.Pow(o0, 0.8f), taper1 = Mathf.Pow(o1, 0.8f);
                     float r0s = Mathf.Lerp(h.rRoot, tipRadius, taper0), r1s = Mathf.Lerp(h.rRoot, tipRadius, taper1);
                     float oldRadius0 = Mathf.Lerp(h.renderedRootRadius, h.renderedTipRadius, taper0);
                     float oldRadius1 = Mathf.Lerp(h.renderedRootRadius, h.renderedTipRadius, taper1);
                     if (TrailDump.Collecting)
-                        TrailDump.Segment("root", kv.Key, "Head", 0f, 0f, p0, r0s, p1, r1s, JetDensity(f0, h.flame), JetDensity(f1, h.flame), h.dens);
+                        TrailDump.Segment("root", kv.Key, "Head", 0f, 0f, p0, r0s, p1, r1s, JetDensity(o0, h.flame), JetDensity(o1, h.flame), h.dens);
                     geometry.Add(p0, r0s, p1, r1s, new Vector4(1f, 1f, h.dens, 1f),
-                        new Vector4(Heat(f0), Heat(f1), JetDensity(f0, h.flame), JetDensity(f1, h.flame)), Vector4.zero,      // the hot gas of the root has no soot yet: it glows
+                        new Vector4(Heat(f0), Heat(f1), JetDensity(o0, h.flame), JetDensity(o1, h.flame)), Vector4.zero,      // the hot gas of the root has no soot yet: it glows
                         h.MotionAt(r0s, oldRadius0, frame), h.MotionAt(r1s, oldRadius1, frame));
                 }
                 if (useMotion) h.Remember(frame, tipRadius);
