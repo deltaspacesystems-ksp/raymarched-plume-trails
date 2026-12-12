@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="Icons/rpt_banner.png" alt="Raymarched Plume Trails: volumetric rocket smoke for KSP" width="100%">
-</p>
-
-<p align="center">
   <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases"><img src="https://img.shields.io/github/v/release/deltaspacesystems-ksp/raymarched-plume-trails?include_prereleases&label=newest&color=2563d6" alt="Newest release"></a>
   <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases"><img src="https://img.shields.io/github/downloads/deltaspacesystems-ksp/raymarched-plume-trails/total?color=e85a2c" alt="GitHub downloads"></a>
   <a href="https://spacedock.info/mod/4618"><img src="https://img.shields.io/badge/SpaceDock-download-2563d6" alt="SpaceDock"></a>
@@ -78,7 +74,7 @@ KSA inspired me to make this mod. AI assisted, learning C# on it, and I made it 
 
 Icon by Kyle Kerman (Discord: chez_tasty_26158), a veeeeeery peak one.
 
-## 📄 Licence
+## Licence
 
 [![CC BY-NC-SA 4.0](https://licensebuttons.net/l/by-nc-sa/4.0/88x31.png)](http://creativecommons.org/licenses/by-nc-sa/4.0/)
 
