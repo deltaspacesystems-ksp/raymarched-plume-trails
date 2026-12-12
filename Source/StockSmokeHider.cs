@@ -29,7 +29,13 @@ namespace RaymarchedPlumeTrails
             return false;
         }
 
-        public static bool IsSmokeEffect(string name) { return name != null && Has(name, EffectSmoke) && !Has(name, KeepWords); }
+        public static bool IsSmokeEffect(string name)
+        {
+            if (name == null) return false;
+            // the long orange cloud of Waterfall's solid boosters: flame by its name, smoke to the eye, so it has a switch of its own
+            if (name.IndexOf("fireball", System.StringComparison.OrdinalIgnoreCase) >= 0) return !SmokeTuning.WaterfallFireball;
+            return Has(name, EffectSmoke) && !Has(name, KeepWords);
+        }
 
         // names = the object of the particle system and its parents inside the part: any of them may say smoke, any may say it is flame
         public static bool IsSmokeParticle(params string[] names)
@@ -89,8 +95,11 @@ namespace RaymarchedPlumeTrails
             nextScan = 0f;
         }
 
+        private bool fireball;      // the switch as it was at the last scan: what is hidden stays hidden until everything is restored
+
         private void LateUpdate()
         {
+            if (fireball != SmokeTuning.WaterfallFireball) { fireball = SmokeTuning.WaterfallFireball; RestoreAll(); }
             // without the trail shader there is nothing of ours to show instead
             bool on = SmokeTuning.HideStockSmoke && SmokeTuning.NewTrail && ModSettings.Enabled && CapsuleTrail.TrailShader != null;
             if (!on) { if (hidden.Count > 0) RestoreAll(); return; }

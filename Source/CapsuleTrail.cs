@@ -265,27 +265,48 @@ namespace RaymarchedPlumeTrails
             liveTipOf.Remove(chain);
         }
 
-        // too many nodes: the oldest half keeps every second one (the old smoke is wide, it does not need the detail)
+        // too many nodes: along each chain a node is kept only where it is far enough from the one kept before it, as a share of the radius there,
+        // and the share is doubled until few enough are left. By distance, not by number: dropping every second node again and again turned the
+        // oldest smoke into single straight pieces of tens of seconds of flight, which jumped at every pass
         private readonly Dictionary<int, int> thinCount = new Dictionary<int, int>(), thinSeen = new Dictionary<int, int>();
+        private readonly Dictionary<int, Vector3d> thinLast = new Dictionary<int, Vector3d>();
         private readonly List<Node> thinKeep = new List<Node>(2501);
         private void Thin()
         {
             // per CHAIN, not per neighbour: with several chains interleaving in the list every node had a foreign neighbour and none was ever dropped (8000 nodes, 2000 segments)
-            int half = nodes.Count / 2;
-            Dictionary<int, int> count = thinCount, seen = thinSeen; count.Clear(); seen.Clear();
+            Dictionary<int, int> count = thinCount, seen = thinSeen; count.Clear();
             for (int i = 0; i < nodes.Count; i++) { int c; count.TryGetValue(nodes[i].chain, out c); count[nodes[i].chain] = c + 1; }
             float now = Time.time;
-            List<Node> keep = thinKeep; keep.Clear();
-            for (int i = 0; i < nodes.Count; i++)
+            List<Node> keep = thinKeep;
+            for (float share = 0.45f; ; share *= 2f)
             {
-                Node nd = nodes[i];
-                int k; seen.TryGetValue(nd.chain, out k); seen[nd.chain] = k + 1;
-                if (count[nd.chain] == 1 && now - nd.t > 1f) continue;          // a node that joins to nothing draws nothing
-                bool edge = k == 0 || k == count[nd.chain] - 1;                  // the first and the last node of a chain stay
-                if (i >= half || (k & 1) == 0 || edge) keep.Add(nd);
+                keep.Clear(); seen.Clear(); thinLast.Clear();
+                for (int i = 0; i < nodes.Count; i++)
+                {
+                    Node nd = nodes[i];
+                    int k; seen.TryGetValue(nd.chain, out k); seen[nd.chain] = k + 1;
+                    if (count[nd.chain] == 1 && now - nd.t > 1f) continue;          // a node that joins to nothing draws nothing
+                    bool edge = k == 0 || k == count[nd.chain] - 1;                  // the first and the last node of a chain stay
+                    if (!edge && !FarEnough(thinLast[nd.chain], nd.rel, share * RadiusAt(nd, now - nd.t))) continue;
+                    keep.Add(nd); thinLast[nd.chain] = nd.rel;
+                }
+                if (keep.Count <= 1900 || share > 20f) break;
             }
             TrailDump.Event("thinned," + nodes.Count + " nodes to " + keep.Count);
             nodes.Clear(); nodes.AddRange(keep); nodeOrderDirty = true;
+        }
+
+        internal static bool FarEnough(Vector3d kept, Vector3d next, float spacing) { return (next - kept).sqrMagnitude >= (double)spacing * spacing; }
+
+        // a chain that carries on another one (the same smoke under a new key) starts at the old one's tip: starting at its own first push left a gap of speed * 0.02 s
+        internal void Continue(int fromEmitter, int toEmitter)
+        {
+            int from; Node tip;
+            if (!chainOf.TryGetValue(fromEmitter, out from) || !liveTipOf.TryGetValue(from, out tip)) return;
+            tip.chain = nextChain++;
+            chainOf[toEmitter] = tip.chain;
+            lastPush[tip.chain] = tip.t;
+            CommitNode(tip);
         }
 
         public void EndChain(int emitterId, string why = "ended by the caller")
@@ -327,15 +348,19 @@ namespace RaymarchedPlumeTrails
             density *= weatherDens;
             // the shader draws a capsule 1.6x wider than its radius: at the full nozzle radius the root swelled out over the bell of the engine (the smoke "through the engine")
             h.rRoot = Mathf.Max(nozzleRadius * SmokeTuning.NewTrailRootWidth, 0.3f); h.rTip = startRadius > 0f ? startRadius : StartRadius(radius); h.dens = density; h.flame = flame;
-            glowCol = glow;
+            // one colour for the glow of all heads: the brightest of the tick (a booster that is dying down must not darken the burning ones)
+            if (Time.time != glowTime || glow.maxColorComponent > glowCol.maxColorComponent) glowCol = glow;
+            glowTime = Time.time;
             return true;
         }
         private Color glowCol;
+        private float glowTime = -1f;
 
         // the density of the root along the jet (0 = nozzle, 1 = fully open): with a flame there it starts from nothing (the flame shows, and the bell of the engine is not covered)
         private static float JetDensity(float f, bool flame) { return flame ? Mathf.SmoothStep(0f, 1f, f) : Mathf.Lerp(0.3f, 1f, Mathf.SmoothStep(0f, 1f, f)); }
         private static float Heat(float f) { return Mathf.Pow(Mathf.Clamp01(1f - f / 0.7f), 1.3f); }
 
+        internal const float JetRadius = 45f;      // m: how wide the jet's own mixing makes the smoke
         public static float StartRadius(float radius) { return Mathf.Max(radius * 3.5f, 5f); }
 
         // KSP's events read the type of the handler's target: Add throws for a static method, so the handler belongs to an object
@@ -361,7 +386,8 @@ namespace RaymarchedPlumeTrails
         private static float RadiusAt(Node node, float age)
         {
             float r0 = node.r0;
-            float rEnd = Mathf.Max(SmokeTuning.NewTrailMaxRadius * SmokeTuning.TrailSpread(node.kind) * node.expansionScale, r0);
+            float spread = SmokeTuning.TrailSpread(node.kind) * node.expansionScale;
+            float rEnd = Mathf.Max(Mathf.Min(JetRadius, SmokeTuning.NewTrailMaxRadius) * spread, r0);
             float growthTime = Mathf.Max(SmokeTuning.NewTrailGrowTau, 0.5f);
             // Fresh exhaust stays narrow next to the nozzle. Entrainment ramps in
             // continuously before reverting to the normal saturating expansion.
@@ -370,7 +396,14 @@ namespace RaymarchedPlumeTrails
             float radius = r0 + (rEnd - r0) * (1f - Mathf.Exp(-mixingAge / growthTime));
             // never thinner than the jet that carries it: where it has been thrown far, it has grown wide (1 m of width for 5 m of the way)
             if (node.jetPush > 0f) radius = Mathf.Max(radius, Mathf.Min(r0 + node.jet.Growth(age) * node.jetPush, rEnd));
-            return Mathf.Max(radius, node.enclose);
+            return Mathf.Max(Widen(radius, SmokeTuning.NewTrailMaxRadius * spread, age), node.enclose);
+        }
+
+        // THE LONG WIDENING (the idea of KSA's trail): the jet's own mixing is over in seconds, after it the air keeps spreading the column for two minutes.
+        internal static float Widen(float jet, float wide, float age)
+        {
+            float spread = wide * Mathf.Max(age, 0f) / 120f;
+            return Mathf.Min(Mathf.Sqrt(jet * jet + spread * spread), Mathf.Max(wide, jet));
         }
 
         // smooth 1-D value noise in [0, 1]
@@ -477,7 +510,8 @@ namespace RaymarchedPlumeTrails
         private static float FadeAt(Node node, float age)
         {
             float life = LifeOf(node);
-            float fade = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.55f * life, life, age));
+            // linear from birth: the erosion takes the old, wide smoke apart into billows long before it is gone (held at full to the end it stayed a solid pipe)
+            float fade = 1f - Mathf.Clamp01(age / life);
             // no fade-in of the young smoke: the fade shrinks the SHAPE, so the noise ate the young part and cut the trail below the flame. The smoke grows out of
             // the flame through the density of the root (JetDensity) instead
             return fade;          // strands and column are never faded into each other: their segments are CUT at an age (see TrailJet.AgeWindow)
@@ -556,6 +590,16 @@ namespace RaymarchedPlumeTrails
         }
 
         // the mod is off: the proxy is not drawn (the nodes stay: switched on again, the trail is still there)
+        // The distance from the eye to the smoke itself. The box of a pitched-over trail is mostly empty: it lowered the resolution kilometres from any smoke.
+        internal bool TryDistance(Renderer r, Vector3 eye, out float distance)
+        {
+            distance = 0f;
+            if (mr == null || r != mr) return false;
+            Transform t = mr.transform;
+            distance = geometry.Distance(Quaternion.Inverse(t.rotation) * (eye - t.position) + (geometry.Min + geometry.Max) * 0.5f);
+            return true;
+        }
+
         public void HideWhenOff() { if (mr != null) { mr.enabled = false; SmokeRenderRegistry.SetActive(mr, false); } }
 
         // every frame: the age laws, the capsules, the bounding spheres, the buffers, the proxy cube
@@ -620,6 +664,8 @@ namespace RaymarchedPlumeTrails
                     float rb0 = RadiusAt(b, now - b.t);
                     float tolerance = Mathf.Min(rb0 * 0.06f * lodK, 4f);
                     float ri0 = Mathf.Lerp(RadiusAt(a0, now - a0.t), RadiusAt(c0, now - c0.t), (float)h0);
+                    // wide old smoke needs far fewer capsules than were laid: dozens of them on one spot cost a frame and change nothing
+                    if (a0.phase == b.phase && b.phase == c0.phase && !FarEnough(a0.rel, c0.rel, 0.5f * rb0)) continue;
                     if (a0.phase == b.phase && b.phase == c0.phase && error < tolerance && Mathf.Abs(rb0 - ri0) < tolerance && c0.t - a0.t < 0.6f && (a0.jetDir * (a0.jetPush * a0.jet.MaxTravel) - c0.jetDir * (c0.jetPush * c0.jet.MaxTravel)).sqrMagnitude < 4.0) continue;
                 }
                 if (prevOfChain.TryGetValue(b.chain, out pi))
@@ -779,7 +825,7 @@ namespace RaymarchedPlumeTrails
             mb.SetVectorArray("_TrSunH", sunByHeight);
             mb.SetVector("_TrDusk", dusk);
             mb.SetVector("_TrLook6", new Vector4(SmokeTuning.NewTrailFill, 0.5f, SmokeTuning.NewTrailLightSoft, SmokeTuning.NewTrailSoftDensity ? 1f : 0f));      // y: the noise moves the edge of the fill (no straight band)
-            mb.SetVector("_TrLook5", new Vector4(SmokeTuning.NewTrailSilver, SmokeTuning.NewTrailDetail, SmokeTuning.NewTrailPowder ? SmokeTuning.NewTrailDust : 0f, SmokeTuning.NewTrailRoundLobes));
+            mb.SetVector("_TrLook5", new Vector4(SmokeTuning.NewTrailSilver, SmokeTuning.NewTrailDetail, 0f, SmokeTuning.NewTrailRoundLobes));
             // KSP does not expose one shared atmospheric LUT for all render setups.
             // Use a scale height from the current body and keep the effect opt-in.
             float aerialStrength = SmokeTuning.NewTrailAerial && body.atmosphere ? SmokeTuning.AerialStrength : 0f;
@@ -788,21 +834,10 @@ namespace RaymarchedPlumeTrails
                 aerialStrength, inverseScaleHeight, (float)body.Radius));
             mb.SetColor("_TrHaze", Color.Lerp(lookSky, lookGnd, 0.15f) * 1.15f);
             mb.SetVector("_TrLook4", new Vector4(SmokeTuning.NewTrailShadowExt, 1f, SmokeTuning.NewTrailLightReach, SmokeTuning.NewTrailSkyOcc));
-            // the flame of the engine lights the smoke next to the nozzle, while the engine burns: at the NOZZLE (the start of the root of a live head) - the
-            // emission point can be hundreds of metres behind it in thin air, and the smoke at the nozzle was out of reach of the light (black)
-            {
-                Node nl = nodes[nodes.Count - 1];
-                Vector3 fp = (Vector3)(nl.rel - anchor);
-                foreach (KeyValuePair<int, Head> kv in heads)
-                    if (kv.Value.pts != null && kv.Value.n > 0) { fp = (Vector3)(kv.Value.pts[0] - anchor); break; }
-                float burning = Mathf.Exp(-Mathf.Max(0f, now - nl.t) / 0.5f) * SmokeTuning.NewTrailEngineLight * SmokeTuning.NewTrailGlow;
-                float fr = 70f + 6f * nl.r0;
-                mb.SetVector("_TrFlame", new Vector4(fp.x, fp.y, fp.z, fr));
-                mb.SetVector("_TrFlameCol", new Vector4(1.0f * burning, 0.62f * burning, 0.30f * burning, 0f));
-                EngineLights.FillSmokeLamps(lampAt, lampColour, QuaternionD.Inverse(rot), body.position, anchor, SmokeTuning.NewTrailEngineLight);
-                mb.SetVectorArray("_TrLamp", lampAt);
-                mb.SetVectorArray("_TrLampCol", lampColour);
-            }
+            // the light of the flames on the smoke (EngineLights: by thrust, and only while an engine burns)
+            EngineLights.FillSmokeLamps(lampAt, lampColour, QuaternionD.Inverse(rot), body.position, anchor, SmokeTuning.NewTrailEngineLight);
+            mb.SetVectorArray("_TrLamp", lampAt);
+            mb.SetVectorArray("_TrLampCol", lampColour);
             // the cloud shadow from EVE's light volume (set globally by EVE when its volumetric clouds run)
             {
                 bool eveLv = SmokeTuning.NewTrailCloudShadow && Shader.GetGlobalTexture("directLightVolume") != null;

@@ -92,6 +92,23 @@ namespace RaymarchedPlumeTrails
             properties.SetInt("_TrSpatialCount", spatialCount);
         }
 
+        // from a point (trail frame) to the nearest smoke, 0 inside it
+        public float Distance(Vector3 p)
+        {
+            float best = float.MaxValue;
+            for (int s = 0; s < Count; s++)
+                best = Mathf.Min(best, SegmentDistance(p, segments[s * VectorsPerSegment], segments[s * VectorsPerSegment + 1]));
+            return Mathf.Max(best, 0f);
+        }
+
+        // to the surface of one capsule (xyz = end, w = radius there); negative inside
+        internal static float SegmentDistance(Vector3 p, Vector4 a, Vector4 b)
+        {
+            Vector3 pa = p - (Vector3)a, ab = (Vector3)b - (Vector3)a;
+            float h = Mathf.Clamp01(Vector3.Dot(pa, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f));
+            return (pa - ab * h).magnitude - Mathf.Lerp(a.w, b.w, h) * BoundInflate;
+        }
+
         private Vector4 BoundChunk(int start, int end)
         {
             Vector3 center = Vector3.zero;

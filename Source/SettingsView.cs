@@ -205,7 +205,7 @@ namespace RaymarchedPlumeTrails
         private static void DrawTrail()
         {
             Sec(Trail, "Size & life");
-            Slider("NewTrailMaxRadius", "Widest it gets", "How wide old smoke grows.", 10f, 300f, " m");
+            Slider("NewTrailMaxRadius", "Widest it gets", "How wide old smoke grows, over two minutes.", 10f, 600f, " m");
             Slider("NewTrailGrowTau", "Time to widen", "How fast the smoke widens: about the time it takes to grow most of the way to its full width.", 2f, 200f, " s");
             Slider("NewTrailLife", "Stays for", "How long the smoke hangs in the sky before it has gone. Each engine type can shorten or lengthen this (Engine types).", 20f, 1200f, " s");
             Slider("NewTrailEndAltitude", "No smoke above", "The trail stops at this altitude. 0 = no limit.", 0f, 100f, " km");
@@ -223,8 +223,6 @@ namespace RaymarchedPlumeTrails
             Slider("NewTrailBillowFreq", "Big lobes: how many", "How many big billows there are along the trail.", 0.1f, 1f);
             Slider("NewTrailDetail", "Small lobes on the big ones", "Cauliflower: small billows on the big ones.", 0f, 0.8f);
             Slider("NewTrailNoiseFreq", "Lobe size", "The frequency of the lobes (per metre at 80 m): lower = bigger lobes.", 0.002f, 0.05f);
-            Tog("NewTrailPowder", "Powdery fringe", "A fine powdery fringe at the edge of the smoke.");
-            if (SmokeTuning.NewTrailPowder) Slider("NewTrailDust", "Powdery fringe: amount", "How much of it.", 0f, 1.5f, "", true);
             Slider("NewTrailWobble", "Wobble", "How much the width and the course of the column wander. 0 = a straight cone.", 0f, 2f);
             Slider("NewTrailLively", "Liveliness", "How much the column keeps swirling while it ages.", 0f, 3f);
 
@@ -241,6 +239,7 @@ namespace RaymarchedPlumeTrails
             Slider("NewTrailRootWidth", "Width at the nozzle", "1 = as before; lower = the smoke does not swell over the bell of the nozzle.", 0.2f, 1.2f);
             Slider("NewTrailGlow", "Glow of the hot exhaust", "How brightly the flame lights the smoke next to the nozzle.", 0f, 6f);
             Tog("HideStockSmoke", "Hide the engines' own smoke", "Stock, SmokeScreen and Waterfall smoke is not drawn on any engine, also on those that leave no trail of ours.");
+            Tog("WaterfallFireball", "Keep Waterfall's orange fireball", "The long orange cloud behind solid boosters, part of Waterfall's flame. Off: it is not drawn.", true);
             Slider("NewTrailEngineLight", "Light of the flame on the smoke", "How strongly the flame lights the smoke around it.", 0f, 5f);
 
             Sec(Trail, "Light inside the smoke");
@@ -256,13 +255,13 @@ namespace RaymarchedPlumeTrails
             {
                 Slider("NewTrailSun", "Sun brightness", "How bright the sunlit side is.", 0.5f, 12f);
                 Slider("NewTrailAmbient", "Sky light", "How much light the sky adds in the shade.", 0f, 2f);
+                Slider("NewTrailSkyOcc", "Dark undersides", "How dark the underside is where the smoke above blocks the sky.", 0f, 1f);
+                Slider("NewTrailLightGain", "Contrast of the light", "Low = more contrast between light and shade.", 0.03f, 0.5f);
+                Slider("NewTrailSilver", "Sun shining through", "A bright rim where the sun shines through thin smoke (silver lining).", 0f, 12f);
             }
             Slider("NewTrailShadowExt", "Self-shadow depth", "How deep into the smoke the shadow of its own thickness reaches.", 0.05f, 2f);
             Slider("NewTrailLightReach", "Light march length", "How far (in radii of the smoke) the light is followed through it. Longer = more accurate, slower.", 0.3f, 3f);
             Slider("NewTrailLightSoft", "Soft shadows inside", "Softness of the shadows inside the smoke. 0 = as crisp as the edge.", 0f, 0.9f);
-            Slider("NewTrailSkyOcc", "Dark undersides", "How dark the underside is where the smoke above blocks the sky.", 0f, 1f);
-            Slider("NewTrailLightGain", "Contrast of the light", "Low = more contrast between light and shade.", 0.03f, 0.5f);
-            Slider("NewTrailSilver", "Sun shining through", "A bright rim where the sun shines through thin smoke (silver lining).", 0f, 12f);
             Slider("NewTrailTint", "Colour of the light kept", "How much of the colour of the light (sunset orange) the smoke keeps. 0 = neutral.", 0f, 1f);
             Slider("NewTrailDarkEdge", "Dark edge", "How dark the very edge of the smoke is. 1 = not at all.", 0.02f, 1f);
             Slider("NewTrailFarShadow", "Shade from far smoke", "Smoke far towards the sun shades the trail. 0 = off.", 0f, 2f);
@@ -335,16 +334,11 @@ namespace RaymarchedPlumeTrails
             Slider("SrbCrossflowBend", "Bend in a crosswind", "How much the plume bends in the airflow across it.", 0f, 6f);
             Slider("StartSize", "Radius at the nozzle", "The size the smoke starts with.", 0.2f, 12f, " m");
             Slider("NozzleFactorEase", "Nozzle size easing", "How slowly the size follows when an engine starts or stops.", 0.2f, 12f, " s");
-            Slider("SrbJetPhaseTime", "Slow start", "The time the jet needs to build up.", 0.1f, 15f, " s");
             Slider("SpawnInterval", "Puff spawn interval", "Time between the puffs of the old smoke.", 0.005f, 0.2f, " s");
             Slider("SpeedBillowMin", "Full size below speed", "Below this speed the smoke has its full size.", 0f, 300f, " m/s");
             Slider("SpeedThinTrailMax", "Thinnest at speed", "At this speed the trail is at its thinnest.", 50f, 2500f, " m/s");
             Slider("ThinTrailSizeMult", "Size at that speed", "The size of the trail at that speed, relative to normal.", 0.1f, 2f);
-            Slider("SrbPostLimitGrowth", "Growth past the limit", "How much the smoke still grows once it has reached its set width.", 0f, 1f);
 
-            Sec(Engines, "Landing cloud");
-            Slider("LandingCloudAltitude", "Starts at altitude", "The cloud of dust starts when the rocket is this high over the ground.", 20f, 1000f, " m");
-            Slider("LandingCloudSpreadSpeed", "Spreads outwards at", "How fast the cloud spreads over the ground.", 10f, 250f, " m/s");
 
             Sec(Engines, "Physical jet");
             Tog("PhysicsMode", "Physical jet", "The jet is computed: entrainment of the air, buoyancy, wind and the wall jet on the ground.");
@@ -358,9 +352,11 @@ namespace RaymarchedPlumeTrails
         {
             Sec(Sky, "Clouds");
             Slider("EveCloudOcclusion", "Clouds hide smoke behind them", "With EVE's raymarched clouds: smoke that is behind a cloud is covered by it. 0 = the smoke is always drawn over the clouds.", 0f, 1f);
+            Slider("EveCloudBase", "Bottom of those clouds", "Smoke below this is never covered by a cloud seen from the ground.", 0f, 15f, " km", true);
+            Slider("EveCloudTop", "Top of those clouds", "Smoke above this is fully covered by the clouds between it and a camera below them.", 0.5f, 20f, " km", true);
             Tog("NewTrailCloudShadow", "Shadows of EVE's clouds on the smoke", "The smoke inside and under EVE's clouds is darkened by their shadow.");
             if (SmokeTuning.NewTrailCloudShadow) Slider("NewTrailCloudShadowStrength", "Cloud shadow strength", "How dark the shadow of the clouds is on the smoke.", 0f, 2f, "", true);
-            Tog("SmokeLast", "Draw the smoke last", "After every cloud layer. EVE's clouds then do not cover smoke in front of them; try it if the trail has holes at some camera angles.");
+            Tog("SmokeLast", "Draw the smoke last", "On: the smoke is drawn after every cloud layer, so a cloud far behind it cannot cut holes in the trail.");
             Tog("SmokeBeforeClouds", "Test: draw the smoke before the cloud layers", "Cloud layers (EVE, Scatterer) are then drawn over the smoke instead of the smoke lying over them.");
             if (Vis("eve light volume status clouds found"))
             {
@@ -395,14 +391,20 @@ namespace RaymarchedPlumeTrails
             Tog("PlumeDeflect", "Flame turned by the pad", "The flame is deflected by the surface it hits.", true);
             Slider("PlumeDeflectSpread", "Turned flame thickening", "How much the deflected flame thickens.", 0.3f, 3f, " x", true);
 
-            Sec(Effects, "Heat haze");
-            Tog("AltitudeMist", "Mist of liquid engines at altitude", "In thin air a liquid engine blooms into a wide, thin mist behind its flame. Solid boosters have none.");
+            Sec(Effects, "Engine mist");
+            Tog("AltitudeMist", "Mist of liquid engines at altitude", "In thin air and in vacuum a liquid engine blooms into a wide, thin mist behind its flame. Solid boosters have none.");
             Slider("AltitudeMistAmount", "Mist density", "How thick that mist is.", 0f, 3f, "", true);
-            Slider("AltitudeMistSize", "Mist width", "How wide it spreads.", 0.2f, 4f, "", true);
+            Slider("AltitudeMistBrightness", "Mist brightness", "How brightly the sun, the planet and the flame light it.", 0f, 3f, " x", true);
+            Slider("AltitudeMistWidth", "Mist width", "How wide the mist opens.", 0.2f, 4f, " x", true);
+            Slider("AltitudeMistVacuumWidth", "Mist width in vacuum", "How much wider or narrower it opens where there is next to no air.", 0.3f, 4f, " x", true);
+            Slider("AltitudeMistLength", "Mist length", "How far behind the engine it is drawn.", 0.3f, 3f, " x", true);
+            Slider("AltitudeMistFrom", "Mist from altitude", "No mist below this.", 0f, 60f, " km", true);
+            Slider("AltitudeMistCeiling", "Mist up to altitude", "No mist above this. Above the atmosphere it is the bloom in vacuum.", 10f, 1000f, " km", true);
             Tog("AltitudeMistWallManual", "Set the mist wall by hand", "Off: how hollow the mist is follows the engine, its cluster, the pressure, the altitude and the air.");
-            Tog("AltitudeMistFan", "Wide fan high up", "In the upper atmosphere the mist opens into a wide, hollow fan that shines in the sun.");
             if (SmokeTuning.AltitudeMistWallManual)
                 Slider("AltitudeMistWall", "Mist wall thickness", "1 = filled. Lower: hollow inside, with a wall this share of the radius.", 0.08f, 1f, "", true);
+
+            Sec(Effects, "Heat haze");
             Tog("HeatHaze", "Heat haze over the nozzle", "The air behind the nozzle shimmers (refraction).");
             Slider("HeatHazeStrength", "Strength", "How strong the shimmer is.", 0f, 1f, "", true);
             Slider("HeatHazeAmount", "Displacement", "How far the picture is shifted.", 0f, 1f, "", true);
@@ -411,9 +413,6 @@ namespace RaymarchedPlumeTrails
             Slider("HeatHazeScale", "Size of the ripples", "The size of the shimmer.", 0.3f, 8f, " m", true);
             Slider("HeatHazeSpeed", "Speed of the stream", "How fast the ripples stream away.", 0f, 120f, " m/s", true);
 
-            Sec(Effects, "Rim light");
-            Slider("RimLight", "Bright edge", "A bright rim on the smoke.", 0f, 3f);
-            Slider("EdgeGlow", "Edge glow", "A soft glow around the edge (silver lining).", 0f, 1f);
         }
 
         private static void DrawQuality()
@@ -426,11 +425,6 @@ namespace RaymarchedPlumeTrails
             Slider("TargetFrameMs", "Target frame", "The frame time the automatic quality aims for.", 10f, 50f, " ms", true);
             Tog("TemporalUpscale", "Temporal upscaling", "Below full resolution the smoke is accumulated over several frames, which brings the detail back.");
             Slider("TemporalFeedback", "Temporal feedback", "How much of the previous frames is kept: higher = smoother but slower to react.", 0.5f, 0.97f, "", true);
-            if (Btn("Smoothest look", "Little grain, a smooth density and a long temporal average: the smoothest picture the smoke can give."))
-            {
-                SmokeTuning.GrainStrength = 0.15f; SmokeTuning.GrainScale = 0.35f; SmokeTuning.FineDetail = 0.2f;
-                SmokeTuning.LightJitter = 0.15f; SmokeTuning.TemporalFeedback = 0.95f;
-            }
 
             Sec(Quality, "Cost of the picture");
             Slider("NewTrailLod", "Detail far away", "Level of detail far from the camera: 0 = off, 1 = default, more = coarser (faster).", 0f, 4f);
@@ -444,14 +438,11 @@ namespace RaymarchedPlumeTrails
             Sec(Developer, "For bug reports and development");
             Note("Nothing here is needed to play. These switches show how the smoke is drawn, or save data for a bug report.");
             Tog("DebugLogging", "Verbose log", "More lines in KSP.log: what the emitters and the renderer do.");
-            Tog("DebugBox", "Show the march box", "Purple: the box the smoke is marched in. Red: rays that ran out of steps.");
             Tog("TrailCostDebug", "Show the cost per pixel", "Red = steps, green = candidates, blue = noise evaluations.");
             Slider("ShadowCastDebug", "Cast shadow view", "Shows how the ground shadow is built (0 = normal).", 0f, 5f);
             Tog("TrailSpatialIndex", "Trail spatial index", "Skips empty space in the trail. Switch off only to check a rendering bug.");
             Tog("TrailLightRayCulling", "Light-ray culling", "Skips parts of the trail that cannot shade a point. Switch off only to check a rendering bug.");
             Tog("TrailDepthSlices", "Depth slices", "Skips empty depth ranges. Switch off only to check a rendering bug.");
-            Tog("ShadowIntoSunMask", "Ground shadow in the sun's shadow mask", "Experimental, for deferred rendering. It did not show in tests: leave it off.");
-            if (SmokeTuning.ShadowIntoSunMask) Tog("ShadowMaskFlip", "Flip it upside down", "Only if the shadow lands mirrored.", true);
 
             Sec(Developer, "EVE clouds");
             Tog("EveCalibOverlay", "Cloud shadow calibration", "Red where the trail sees cloud shadow on the ground (camera under the clouds, look down).");

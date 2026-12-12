@@ -107,7 +107,8 @@ namespace RaymarchedPlumeTrails
             {
                 Renderer r = SmokeRenderRegistry.Active[i];
                 if (r == null) continue;
-                float d = Mathf.Sqrt(r.bounds.SqrDistance(eye));
+                float d;
+                if (CapsuleTrail.Instance == null || !CapsuleTrail.Instance.TryDistance(r, eye, out d)) d = Mathf.Sqrt(r.bounds.SqrDistance(eye));
                 if (d < best) best = d;
             }
             float want = best < 10f ? 0.60f : best < 25f ? 0.70f : best < 70f ? 0.85f : 1f;
@@ -127,7 +128,9 @@ namespace RaymarchedPlumeTrails
             public readonly RenderTexture[] hist = new RenderTexture[2];
             public int write;                 // which history this frame's resolve writes to
             public int width, height;
-            public Matrix4x4 prevW2C, prevBodyL2W;
+            public Matrix4x4 prevW2C;
+            public Vector3d prevBodyPosition;
+            public QuaternionD prevBodyRotation;
             public CelestialBody prevBody;
             public float prevFov, prevAspect;
             public float lastTime = -999f;
@@ -184,14 +187,13 @@ namespace RaymarchedPlumeTrails
         private void OnCameraPreRender(Camera cam)
         {
             if (!ModSettings.Enabled) return;
-            RecordSunMask(cam);
             TemporalState st;
             if (!temporal.TryGetValue(cam, out st) || !st.armed) return;
             st.armed = false;
 
             CelestialBody body = FlightGlobals.ActiveVessel != null ? FlightGlobals.ActiveVessel.mainBody : null;
-            Matrix4x4 bodyL2W = body != null && body.bodyTransform != null
-                ? body.bodyTransform.localToWorldMatrix : Matrix4x4.identity;
+            Vector3d bodyPosition = body != null ? body.position : Vector3d.zero;
+            QuaternionD bodyRotation = body != null && body.bodyTransform != null ? (QuaternionD)body.bodyTransform.rotation : QuaternionD.identity;
 
             bool valid = st.haveHistory
                 && st.prevBody == body
@@ -204,7 +206,13 @@ namespace RaymarchedPlumeTrails
             // then (rotation, floating-origin shifts and Krakensbane all show up here),
             // into the previous view. Smoke sits still in the air, and the air sits still
             // in the body frame, so this is exact for it.
-            Matrix4x4 reproj = st.prevW2C * (st.prevBodyL2W * bodyL2W.inverse) * cam.cameraToWorldMatrix;
+            // In doubles and about the camera: the body's own matrices hold its centre a planet radius away, where one float step is half a metre
+            // on a planet of the Earth's size - the history landed pixels off and the dither never averaged out
+            QuaternionD turn = st.prevBodyRotation * QuaternionD.Inverse(bodyRotation);
+            Vector3 eye = cam.transform.position;
+            Vector3 was = (Vector3)(st.prevBodyPosition + turn * ((Vector3d)eye - bodyPosition));
+            Matrix4x4 moved = Matrix4x4.TRS(was, (Quaternion)turn, Vector3.one) * Matrix4x4.Translate(-eye);
+            Matrix4x4 reproj = st.prevW2C * moved * cam.cameraToWorldMatrix;
             Shader.SetGlobalMatrix("_PlumeReprojView", reproj);
             Shader.SetGlobalFloat("_PlumeHistoryValid", valid ? 1f : 0f);
             Shader.SetGlobalFloat("_PlumeFeedback", Mathf.Clamp(SmokeTuning.TemporalFeedback, 0f, 0.98f));
@@ -216,7 +224,8 @@ namespace RaymarchedPlumeTrails
             st.frame++;
 
             st.prevW2C = cam.worldToCameraMatrix;
-            st.prevBodyL2W = bodyL2W;
+            st.prevBodyPosition = bodyPosition;
+            st.prevBodyRotation = bodyRotation;
             st.prevBody = body;
             st.prevFov = cam.fieldOfView;
             st.prevAspect = cam.aspect;
@@ -225,69 +234,6 @@ namespace RaymarchedPlumeTrails
         }
         private Light sunLight;
         private float sunSearchTimer;
-
-        // THE SHADOW IN THE SUN'S SHADOW MASK (deferred rendering, e.g. the Deferred mod): instead of darkening the finished picture (sky light, lamps
-        // and glow too), the trail's shadow is multiplied into the screen-space shadow mask of the sun - the same place EVE puts its cloud shadows - so
-        // the smoke only takes away the SUN, and the shadow lies correctly on the terrain, the tower, the rocket and the buildings. One buffer on the
-        // light, re-recorded before every camera renders (each camera has its own depth and matrices; a camera that is not ours gets an empty buffer).
-        private CommandBuffer maskCb;
-        private Light maskLight;
-        private static int lastMaskDraws;
-
-        private bool MaskMode(Camera cam)
-        {
-            return SmokeTuning.ShadowIntoSunMask && cam != null && cam.actualRenderingPath == RenderingPath.DeferredShading
-                && sunLight != null && sunLight.shadows != LightShadows.None && SmokeTuning.ShadowCastStrength > 0.001f;
-        }
-
-        private void RecordSunMask(Camera cam)
-        {
-            if (maskLight != sunLight)
-            {
-                if (maskLight != null && maskCb != null) maskLight.RemoveCommandBuffer(LightEvent.AfterScreenspaceMask, maskCb);
-                maskLight = sunLight;
-                if (maskLight != null)
-                {
-                    if (maskCb == null) maskCb = new CommandBuffer { name = "RaymarchedPlumeTrails shadow into the sun mask" };
-                    maskLight.AddCommandBuffer(LightEvent.AfterScreenspaceMask, maskCb);
-                }
-            }
-            if (maskCb == null) return;
-            maskCb.Clear();
-            if (!IsSceneCamera(cam) || !MaskMode(cam)) return;
-            int drawn = 0;
-            Matrix4x4 invP = cam.projectionMatrix.inverse;
-            Matrix4x4 c2w = cam.cameraToWorldMatrix;
-            // _ZBufferParams of this camera (reversed Z on D3D: x = -1 + far / near, y = 1)
-            float n = cam.nearClipPlane, f = cam.farClipPlane;
-            float zx = SystemInfo.usesReversedZBuffer ? -1f + f / n : 1f - f / n;
-            float zy = SystemInfo.usesReversedZBuffer ? 1f : f / n;
-            Vector4 zb = new Vector4(zx, zy, zx / f, zy / f);
-            for (int i = 0; i < SmokeRenderRegistry.Active.Count; i++)
-            {
-                Renderer r = SmokeRenderRegistry.Active[i];
-                if (r == null || r.sharedMaterial == null || r.sharedMaterial.passCount < 2) continue;
-                MaterialPropertyBlock block;
-                if (!SmokeRenderRegistry.Blocks.TryGetValue(r, out block) || block == null) continue;
-                Vector4 castRect;
-                if (!TryCastRect(cam, r.bounds, out castRect)) continue;
-                block.SetVector("_CastRect", castRect);
-                block.SetFloat("_ShadowCastStrength", SmokeTuning.ShadowCastStrength);
-                block.SetFloat("_ShadowCastDensity", SmokeTuning.ShadowCastDensity);
-                block.SetFloat("_ShadowCastDistance", SmokeTuning.ShadowCastDistance);
-                block.SetFloat("_ShadowCastFloor", 0f);         // only the sun is taken away: no floor needed, the sky light stays
-                block.SetInt("_ShadowCastSteps", Mathf.Max(4, Mathf.RoundToInt(SmokeTuning.ShadowCastSteps * SmokeQuality.Current.shadowSteps / 16f)));
-                block.SetFloat("_TrMaskMode", 1f);
-                block.SetFloat("_TrMaskFlip", SmokeTuning.ShadowMaskFlip ? 1f : 0f);
-                block.SetMatrix("_TrInvP", invP);
-                block.SetMatrix("_TrC2W", c2w);
-                block.SetVector("_TrZB", zb);
-                maskCb.DrawMesh(fullscreenQuad, Matrix4x4.identity, r.sharedMaterial, 0, ShadowCastPass, block);
-                block.SetFloat("_TrMaskMode", 0f);              // the copy is in the buffer; the overlay path (another camera) sees the old mode
-                drawn++;
-            }
-            lastMaskDraws = drawn;
-        }
 
         private bool inited, noShaderLogged;
 
@@ -354,9 +300,6 @@ namespace RaymarchedPlumeTrails
                 pair.Value.Release();
             }
             shadowBuffers.Clear();
-            if (maskLight != null && maskCb != null) maskLight.RemoveCommandBuffer(LightEvent.AfterScreenspaceMask, maskCb);
-            if (maskCb != null) maskCb.Release();
-            maskCb = null; maskLight = null;
             TrailShadowMaps.Release();
 
         }
@@ -511,13 +454,16 @@ namespace RaymarchedPlumeTrails
         // Same pair DepthTextureEnabler uses; keep the two lists in step.
         private static readonly string[] SceneCameraNames = { "Camera 00", "Camera 01" };
 
+        private static readonly Dictionary<int, bool> sceneCameras = new Dictionary<int, bool>();
+
+        // cached by instance: reading cam.name makes a new string every time
         private static bool IsSceneCamera(Camera cam)
         {
-            for (int i = 0; i < SceneCameraNames.Length; i++)
-            {
-                if (cam.name == SceneCameraNames[i]) return true;
-            }
-            return false;
+            int id = cam.GetInstanceID();
+            bool scene;
+            if (!sceneCameras.TryGetValue(id, out scene))
+                sceneCameras[id] = scene = System.Array.IndexOf(SceneCameraNames, cam.name) >= 0;
+            return scene;
         }
 
         // Records the cast-shadow pass: one screen-covering multiply per live volume,
@@ -542,8 +488,7 @@ namespace RaymarchedPlumeTrails
             }
 
             cb.Clear();
-            if (SmokeTuning.ShadowCastStrength <= 0.001f) return;
-            if (MaskMode(cam)) return;          // deferred: the shadow goes into the sun's shadow mask (RecordSunMask), not over the picture
+            if (!SmokeTuning.NewTrailShadow || SmokeTuning.ShadowCastStrength <= 0.001f) return;
             int drawn = 0;
 
             for (int i = 0; i < SmokeRenderRegistry.Active.Count; i++)
@@ -620,8 +565,8 @@ namespace RaymarchedPlumeTrails
                     if (ms >= 0.5)
                     {
                         Debug.Log(string.Format(
-                            "[PlumeTrails] render: cpuMs={0:F2} activeVolumes={1} shadowDraws={2} sunMaskDraws={3} (path {4}, sun shadows {5})",
-                            ms, SmokeRenderRegistry.Active.Count, lastShadowDraws, lastMaskDraws,
+                            "[PlumeTrails] render: cpuMs={0:F2} activeVolumes={1} shadowDraws={2} (path {3}, sun shadows {4})",
+                            ms, SmokeRenderRegistry.Active.Count, lastShadowDraws,
                             Camera.main != null ? Camera.main.actualRenderingPath.ToString() : "-", sunLight != null ? sunLight.shadows.ToString() : "no sun"));
                     }
                 }
@@ -671,6 +616,12 @@ namespace RaymarchedPlumeTrails
             Shader.SetGlobalFloat("_PlumeOpacity", Mathf.Clamp01(SmokeTuning.Opacity));
             cloudOcclusion = CloudOcclusionStrength();
             Shader.SetGlobalFloat("_PlumeCloudOcc", cloudOcclusion);
+            // shortcut: one deck for every planet and cloud pack, EVE does not publish how far away its cloud is
+            if (cloudOcclusion > 0f && FlightGlobals.currentMainBody != null)
+            {
+                float ground = (float)FlightGlobals.currentMainBody.Radius, deck = ground + SmokeTuning.EveCloudBase * 1000f;
+                Shader.SetGlobalVector("_PlumeCloudBand", new Vector4(deck, Mathf.Max(ground + SmokeTuning.EveCloudTop * 1000f, deck + 100f)));
+            }
             Shader.SetGlobalFloat("_SmokeAerialK", AerialK());
             SmokeQuality.Tick(SmokeRenderRegistry.Active.Count > 0);
             UpdateSunDirection();
@@ -769,7 +720,8 @@ namespace RaymarchedPlumeTrails
 
             // ARGBHalf, not ARGB32: the buffer holds premultiplied colour that gets
             // composited later, and 8 bits per channel bands visibly on smoke gradients
-            bool temporalOn = !SmokeTuning.TrailCostDebug && SmokeTuning.TemporalUpscale && renderScale < 0.999f
+            // (at full resolution too: without it the dither of the march is a fixed pattern of dots that never averages out)
+            bool temporalOn = !SmokeTuning.TrailCostDebug && SmokeTuning.TemporalUpscale
                 && SystemInfo.supportedRenderTargetCount >= 2;
             TemporalState tst = temporalOn ? GetTemporal(cam) : null;
             // the second target (the smoke's own distance) is also what the cloud occlusion needs, so it is drawn when only that wants it

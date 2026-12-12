@@ -84,17 +84,7 @@ $dll = 'GameData/RaymarchedPlumeTrails/Plugins/RaymarchedPlumeTrails.dll'
 Check ($inCkan.Invoke($null, @("{`"installed_files`": {`"$dll`": `"RaymarchedPlumeTrails`"}}"))) 'updater: a CKAN install is not recognised'
 Check (-not $inCkan.Invoke($null, @("{`"installed_dlls`": {`"RaymarchedPlumeTrails`": `"$dll`"}}"))) 'updater: a hand-copied mod is taken for a CKAN install'
 
-# 6. the altitude mist: none while the jet is not above the ambient pressure, wider in thinner air, never narrower than the flame it comes out of
-$shape = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist').GetMethod('Shape')
-$wide = 0.0
-foreach ($pr in 1.0, 5.0, 100.0, 1e5) {
-    $a = [object[]]@([single]1.2, [single]$pr, [single]0.7, [single]5.0, [single]1.0, [single]0, [single]0, [single]0, [single]0, [single]0, [single]0)
-    $null = $shape.Invoke($null, $a)          # r0, rb, x0, lb, length, strength come back in $a[5..10]
-    Check ($a[6] -ge $a[5] -and $a[6] -ge $wide -and $a[6] -le 80 -and $a[9] -gt $a[7]) "mist shape at Pe/Pa $pr (r0 $($a[5]), bloom $($a[6]), length $($a[9]))"
-    Check (($a[10] -gt 0) -eq ($pr -gt 1.3)) "mist strength at Pe/Pa $pr is $($a[10])"
-    $wide = $a[6]
-}
-
+# 6. the altitude mist: its character (the shape is checked further down)
 $like = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist').GetMethod('Character')
 function Mist($pr, $water, $near, $humid, $temp) {
     $a = [object[]]@([single]$pr, [single]$water, [int]$near, [single]$humid, [single]$temp, $false, [single]0, [single]0, [single]0)
@@ -110,6 +100,7 @@ Check ($lox.density -gt $high.density) "a hydrogen engine makes more mist than a
 $hider = $mod.GetType('RaymarchedPlumeTrails.StockSmokeHider')
 function Particle($names) { $hider.GetMethod('IsSmokeParticle').Invoke($null, [object[]]@(,[string[]]$names)) }
 function Effect($name) { $hider.GetMethod('IsSmokeEffect').Invoke($null, [object[]]@($name)) }
+Check ((Effect "fireball") -and -not (Effect "mainPlume") -and (Effect "smoke")) "the orange fireball of Waterfall is hidden by default, the flame is not"
 Check ((Particle 'fx_smokeTrail_light(Clone)') -and (Particle 'smokelaunch(Clone)', 'thrustTransform')) 'stock and SmokeScreen smoke is hidden'
 Check (-not (Particle 'fx_exhaustSparks_flameout_2(Clone)', 'smokePoint')) 'sparks and flames stay'
 Check ((Effect 'smoke') -and (Effect 'exitSmoke') -and -not (Effect 'vaporCone') -and -not (Effect 'plume')) 'only the smoke effects of Waterfall are hidden'
@@ -129,14 +120,46 @@ $sorted = New-Object 'System.Collections.Generic.List[int]'
 foreach ($v in 5, 1, 9, 5, 0, 7) { $null = $insert.Invoke($null, [object[]]@($sorted.psobject.BaseObject, [int]$v, [Comparison[int]] { param($a, $b) $a.CompareTo($b) })) }
 Check (($sorted -join ',') -eq '0,1,5,5,7,9') "trail nodes are not kept in order ($($sorted -join ','))"
 
+$far = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('FarEnough', [Reflection.BindingFlags]'NonPublic,Static')
+Check (-not $far.Invoke($null, [object[]]@([Vector3d]::new(0, 0, 0), [Vector3d]::new(3, 0, 0), [single]4)) -and $far.Invoke($null, [object[]]@([Vector3d]::new(0, 0, 0), [Vector3d]::new(5, 0, 0), [single]4))) "thinning keeps a node only when it is far enough from the last one"
+
+$cap = $mod.GetType('RaymarchedPlumeTrails.TrailGpuGeometry').GetMethod('SegmentDistance', [Reflection.BindingFlags]'NonPublic,Static')
+$off = $cap.Invoke($null, [object[]]@([UnityEngine.Vector3]::new(50, 30, 0), [UnityEngine.Vector4]::new(0, 0, 0, 10), [UnityEngine.Vector4]::new(100, 0, 0, 10)))
+Check ($off -gt 12 -and $off -lt 20) "distance from the camera to a capsule of smoke ($off)"
+
+$wid = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('Widen', [Reflection.BindingFlags]'NonPublic,Static')
+$w0 = $wid.Invoke($null, [object[]]@([single]20, [single]300, [single]0)); $w60 = $wid.Invoke($null, [object[]]@([single]40, [single]300, [single]60)); $w999 = $wid.Invoke($null, [object[]]@([single]45, [single]300, [single]999))
+Check ($w0 -eq 20 -and $w60 -gt 150 -and $w60 -lt 160 -and $w999 -eq 300) "old smoke widens to its limit over two minutes ($w0, $w60, $w999)"
+
+# a chain handed to a new key starts at the old one's tip (burnout and separation left a gap); an ended chain hands nothing over
+$ct = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail'); $priv = [Reflection.BindingFlags]'NonPublic,Instance'
+$trail = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($ct)
+foreach ($n in 'chainOf', 'liveTipOf', 'latestNode', 'lastPush', 'nodes', 'renderNodes') { $f = $ct.GetField($n, $priv); $f.SetValue($trail, [Activator]::CreateInstance($f.FieldType)) }
+function Of([string]$n) { , $ct.GetField($n, $priv).GetValue($trail) }
+(Of 'chainOf')[7] = 3; (Of 'liveTipOf')[3] = [Activator]::CreateInstance($ct.GetNestedType('Node', [Reflection.BindingFlags]'NonPublic'))
+foreach ($pair in @(@(7, 8), @(9, 10))) { $null = $ct.GetMethod('Continue', $priv).Invoke($trail, [object[]]$pair) }
+Check ((Of 'chainOf').ContainsKey(8) -and (Of 'nodes').Count -eq 1 -and -not (Of 'chainOf').ContainsKey(10)) 'a chain handed to a new key does not start at the old tip'
+
 $mist = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist')
-$out = [object[]]@([double]80000, [double]70000, [double]0, [single]0, [single]0); $null = $mist.GetMethod('Air').Invoke($null, $out)
-Check ($out[3] -eq 0 -and $out[4] -eq 0) "no mist in vacuum (air $($out[3]), fan $($out[4]))"
-function FanAt($depth, $pa) { $o = [object[]]@([double]30000, [double]$depth, [double]$pa, [single]0, [single]0); $null = $mist.GetMethod('Air').Invoke($null, $o); $o[4] }
-Check ((FanAt 70000 2100) -eq 0 -and (FanAt 70000 400) -gt 0.99) "the fan on Kerbin opens from 2 kPa to 0.4 kPa"
-Check ((FanAt 140000 110) -eq 0 -and (FanAt 140000 20) -gt 0.99) "the fan on the Earth opens from 0.1 kPa to 0.02 kPa"
-$out = [object[]]@([single]0, [single]1, [single]5, [single]10, [single]30, [single]200, [single]0); $null = $mist.GetMethod('Fan').Invoke($null, $out)
-Check ($out[3] -eq 10 -and $out[5] -eq 200) "a closed fan changes the mist"
+function HeightOf($alt, $from) { $mist.GetMethod('Height').Invoke($null, [object[]]@([double]$alt, [double]$from, [double]150000)) }
+Check ((HeightOf 100000 0) -eq 1 -and (HeightOf 0 0) -eq 1 -and (HeightOf 160000 0) -eq 0 -and (HeightOf 5000 10000) -eq 0 -and (HeightOf 20000 10000) -eq 1) "mist in vacuum up to the ceiling, from the altitude set"
+# the mist's shape: 200 kN, a 1 m nozzle, a 45 degree lip angle
+function MistShape($pa, $q) { $o = [object[]]@([single]0.5, [single]200000, [single]$pa, [single]$q, [single]0.785, [single]5, [single]0, [single]0, [UnityEngine.Vector4]::zero, [single]0, [single]0); $null = $mist.GetMethod('Shape').Invoke($null, $o); $o }
+function MistRadius($s, $x) { $mist.GetMethod('Radius').Invoke($null, [object[]]@([single]$x, $s[6], $s[7], $s[8])) }
+$low = MistShape 5000 20000; $mid = MistShape 100 2000; $thin = MistShape 1 80
+Check ([math]::Abs((MistRadius $mid 0) - 0.5) -lt 0.01) "the mist starts at the nozzle ($(MistRadius $mid 0))"
+Check ([math]::Abs((MistRadius $mid 100000) - [math]::Sqrt(200000 / 400)) -lt 0.1) "it stops widening where the pressures are equal ($(MistRadius $mid 100000))"
+$r100 = MistRadius $thin ($thin[7] + 100); $r400 = MistRadius $thin ($thin[7] + 400)
+$ratio = ($r400 * $r400 - $thin[8].x * $thin[8].x) / ($r100 * $r100 - $thin[8].x * $thin[8].x)
+Check ($ratio -gt 3.7 -and $ratio -le 4.01) "in thin air it widens as a blast wave, with the square root of the distance ($ratio)"
+Check ((MistRadius $low 100) -lt (MistRadius $mid 100) -and (MistRadius $mid 100) -lt (MistRadius $thin 100)) "it is wider higher up"
+$phys = $mod.GetType('RaymarchedPlumeTrails.PlumePhysics')
+$spec = [Activator]::CreateInstance($mod.GetType('RaymarchedPlumeTrails.EngineSpec'))
+$spec.thrust = 200000; $spec.mdot = 65; $spec.throttle = 1; $spec.ispVac = 320; $spec.ispSL = 280
+$state = $phys.GetMethod('Compute').Invoke($null, [object[]]@($spec, [double]100))
+function Angle($q) { $phys.GetMethod('BoundaryAngle').Invoke($null, [object[]]@($state, [double]$q)) }
+Check ([math]::Abs((Angle 0) - $state.lipAngle) -lt 0.001 -and (Angle 2000) -lt (Angle 0) -and (Angle 20000) -lt (Angle 2000) -and (Angle 20000) -gt 0) "the airflow presses the jet boundary in ($(Angle 0), $(Angle 2000), $(Angle 20000) rad)"
+
 function WeatherOf($wet, $t, $amount) { $o = [object[]]@([single]$wet, [single]$t, [single]$amount, [single]0, [single]0, [single]0); $null = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('Weather').Invoke($null, $o); $o }
 $dry = WeatherOf 0 288 1; $icy = WeatherOf 1 220 1; $off = WeatherOf 1 220 0
 Check ($dry[5] -lt 1 -and $icy[5] -gt 2 -and $icy[3] -gt $dry[3]) "weather layers: dry $($dry[3..5] -join '/'), icy $($icy[3..5] -join '/')"

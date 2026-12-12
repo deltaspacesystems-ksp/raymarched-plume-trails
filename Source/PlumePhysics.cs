@@ -141,6 +141,21 @@ namespace RaymarchedPlumeTrails
         }
         public static double PrandtlMeyerMax(double g) { return 0.5 * Math.PI * (Math.Sqrt((g + 1.0) / (g - 1.0)) - 1.0); }
 
+        // The angle of the jet boundary in flight. The air presses on a boundary inclined at theta with pa + 2 q sin^2(theta) (Newtonian
+        // impact), the jet turns at the lip until its pressure matches that (Prandtl-Meyer): the root of both, by bisection.
+        public static double BoundaryAngle(PlumeState s, double q)
+        {
+            if (s.lipAngle <= 0.0) return s.lipAngle;
+            double nu = PrandtlMeyer(s.Mj, s.gamma), lo = 0.0, hi = s.lipAngle;
+            for (int i = 0; i < 40; i++)
+            {
+                double theta = 0.5 * (lo + hi), sin = Math.Sin(theta);
+                double mj = Math.Max(MachFromPressureRatio(s.Pc / (s.Pa + 2.0 * q * sin * sin), s.gamma), 1.0);
+                if (s.lipAngle + PrandtlMeyer(mj, s.gamma) - nu > theta) lo = theta; else hi = theta;
+            }
+            return 0.5 * (lo + hi);
+        }
+
         public static PlumeState Compute(EngineSpec e, double ambientPa)
         {
             ExhaustChem ch = ExhaustChem.For(e.kind);

@@ -472,7 +472,7 @@ namespace RaymarchedPlumeTrails
             GUI.enabled = ModSettings.Enabled && SmokeTuning.NewTrail;
             SmokeTuning.TrailOnlySolid = SChoice("Which engines smoke", SmokeTuning.TrailOnlySolid ? 0 : 1, EngineChoices, "All engines: liquid engines get trails too, different for kerolox, hydrolox and methalox.") == 0;
             SmokeTuning.NewTrailDensityK = SSlider("Thickness", SmokeTuning.NewTrailDensityK, 1f, 30f, SmokeTuning.NewTrailDensityK.ToString("F1"), "How dense the smoke is.");
-            SmokeTuning.NewTrailMaxRadius = SSlider("Width", SmokeTuning.NewTrailMaxRadius, 20f, 200f, SmokeTuning.NewTrailMaxRadius.ToString("F0") + " m", "How wide old smoke grows.");
+            SmokeTuning.NewTrailMaxRadius = SSlider("Width", SmokeTuning.NewTrailMaxRadius, 10f, 600f, SmokeTuning.NewTrailMaxRadius.ToString("F0") + " m", "How wide old smoke grows.");
             SmokeTuning.NewTrailLife = SSlider("Stays for", SmokeTuning.NewTrailLife, 30f, 900f, (SmokeTuning.NewTrailLife / 60f).ToString("F1") + " min", "How long the smoke stays in the sky.");
             SmokeTuning.NewTrailWind = SSlider("Wind", SmokeTuning.NewTrailWind, 0f, 8f, SmokeTuning.NewTrailWind < 0.05f ? "off" : SmokeTuning.NewTrailWind.ToString("F1") + " m/s", "Winds at different heights bend old smoke into zig-zags.");
             float end = SmokeTuning.NewTrailEndAltitude;

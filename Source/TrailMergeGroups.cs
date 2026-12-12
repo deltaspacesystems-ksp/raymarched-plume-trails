@@ -86,7 +86,17 @@ namespace RaymarchedPlumeTrails
                     group.key = previous.key;
                     retainedKeys.Add(group.key);
                 }
-                else group.key = nextKey++;
+                else
+                {
+                    group.key = nextKey++;
+                    // the column of the old group goes on in the new one (engines all off leave no old group: that gap stays)
+                    foreach (EngineSample nozzle in group.members)
+                    {
+                        if (!previousByNozzle.TryGetValue(nozzle.nozzleId, out previous)) continue;
+                        trail.Continue(previous.key, group.key);
+                        break;
+                    }
+                }
 
                 foreach (EngineSample nozzle in group.members)
                     currentByNozzle.Add(nozzle.nozzleId, group);
