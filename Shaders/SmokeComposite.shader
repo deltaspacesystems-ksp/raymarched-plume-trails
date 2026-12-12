@@ -11,7 +11,7 @@
 //
 // EVE's raymarched clouds are drawn into the scene BEFORE the smoke (they write no depth), so smoke that is behind a cloud would be laid over it. The final blit
 // therefore multiplies the smoke by the transmittance of the cloud IN FRONT of it: the cloud's own transmittance along the ray (EVE publishes it, 1 = no
-// cloud) raised to the share of the cloud shell that lies between the camera and the smoke (the shell is the same one the trail's cloud shadow uses).
+// cloud) raised to the share of the cloud deck that lies between the camera and the smoke (a thin shell at the altitude of the low clouds; its height is a setting).
 Shader "RaymarchedPlumeTrails/SmokeComposite"
 {
     Properties
@@ -39,7 +39,7 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
         // EVE's raymarched clouds (all set by EVE; _PlumeCloudOcc by HalfResSmokeRenderer: 0 = off - no clouds running, or the setting is 0)
         float _PlumeCloudOcc;
         sampler2D scattererReconstructedCloud;               // rgb = cloud colour, a = transmittance of the whole ray (1 = no cloud)
-        float innerLightVolumeRadius, outerLightVolumeRadius; // the cloud shell, from the planet centre
+        float4 _PlumeCloudBand;                               // x, y = bottom and top of the cloud deck, from the planet centre
         float4 _SmokeBodyCentre;                              // xyz = planet centre (world), w = radius
 
         float SceneEyeDepth(float2 uv)
@@ -110,8 +110,8 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             return max(min(-b + s, tEnd) - max(-b - s, 0.0), 0.0);
         }
 
-        // The factor the smoke is multiplied by: the transmittance of the cloud between the camera and the smoke. The cloud is spread along its shell, so the share of
-        // the shell in front of the smoke is the share of the ray's transmittance that lies in front of it (T = exp(-tau), T_front = T^share).
+        // The factor the smoke is multiplied by: the transmittance of the cloud between the camera and the smoke. The cloud is spread through the deck, so the share of
+        // the deck in front of the smoke is the share of the ray's transmittance that lies in front of it (T = exp(-tau), T_front = T^share).
         float CloudInFront(float2 uv, float2 smokeUv)
         {
             float4 aux = tex2D(_PlumeAux, smokeUv);
@@ -129,9 +129,9 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             // the cloud on this ray ends where the scene does (the terrain, a part), or runs on to the sky
             float sceneDist = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uv)) / max(-viewDir.z, 0.05);
 
-            float total = LengthInSphere(o, d, outerLightVolumeRadius, sceneDist) - LengthInSphere(o, d, innerLightVolumeRadius, sceneDist);
+            float total = LengthInSphere(o, d, _PlumeCloudBand.y, sceneDist) - LengthInSphere(o, d, _PlumeCloudBand.x, sceneDist);
             if (total < 1.0) return 1.0;
-            float inFront = LengthInSphere(o, d, outerLightVolumeRadius, smokeDist) - LengthInSphere(o, d, innerLightVolumeRadius, smokeDist);
+            float inFront = LengthInSphere(o, d, _PlumeCloudBand.y, smokeDist) - LengthInSphere(o, d, _PlumeCloudBand.x, smokeDist);
             return lerp(1.0, pow(cloudT, saturate(inFront / total)), _PlumeCloudOcc);
         }
         ENDCG

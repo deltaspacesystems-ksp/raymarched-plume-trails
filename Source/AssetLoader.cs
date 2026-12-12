@@ -44,7 +44,11 @@ namespace RaymarchedPlumeTrails
             if (string.IsNullOrEmpty(file))
                 foreach (AssemblyLoader.LoadedAssembly a in AssemblyLoader.loadedAssemblies)
                     if (a.assembly == self) file = a.path;
-            return assemblyDirectory = string.IsNullOrEmpty(file) ? null : Path.GetDirectoryName(file);
+            if (string.IsNullOrEmpty(file)) return null;
+            string dir = Path.GetDirectoryName(file);
+            // a DLL hot-reloaded at an earlier reload lies in PluginData/HotReload: it belongs to the Plugins folder of the mod
+            if (Path.GetFileName(dir) == "HotReload") dir = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(dir)), "Plugins");
+            return assemblyDirectory = dir;
         }
 
         // Finds the bundle relative to the ASSEMBLY rather than a hardcoded folder name,

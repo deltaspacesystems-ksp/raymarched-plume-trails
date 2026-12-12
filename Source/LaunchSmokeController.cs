@@ -54,7 +54,9 @@ namespace RaymarchedPlumeTrails
         private static int nextTrailKey = 1;
         private void EndGroup(TrackedGroup g)
         {
-            foreach (int key in g.nozzleKeys.Values) CapsuleTrail.Instance.EndChain(key, "the engine group is gone");
+            // as in EndStopped a solid nozzle keeps its chain: whoever has the nozzle now goes on with it (if nobody does, it times out)
+            foreach (KeyValuePair<int, int> nozzle in g.nozzleKeys)
+                if (!solidNozzles.ContainsKey(nozzle.Key)) CapsuleTrail.Instance.EndChain(nozzle.Value, "the engine group is gone");
         }
 
         // An engine that stopped ends its trail in the same tick: lit again it starts a new one, and the gap stays a gap (waiting for the emitter
@@ -430,7 +432,7 @@ namespace RaymarchedPlumeTrails
             // the colour of what is burning, for the glow of the trail's root and for a real light in the scene
             Color flameRgb; float lightMul;
             EngineClusterUtils.GroupFlameColor(groupSamples, out flameRgb, out lightMul);
-            ReportLight(g, groupSamples, aggThrottle, ref flameRgb, centroid, avgForward, offsetDir, surfaceClamped, surfDist, sizeFactor);
+            ReportLight(g, groupSamples, aggThrottle, flameRgb, centroid, avgForward, offsetDir, surfaceClamped, surfDist, sizeFactor);
 
             // The radius the smoke is released with: from the jet physics (see PhysicalJetRadius), else a fixed fraction of the nozzle size.
             float currentRadius = SmokeTuning.StartSize * sizeFactor * sizeMultiplier;
@@ -447,18 +449,18 @@ namespace RaymarchedPlumeTrails
             // WATERFALL: where the smoke takes over, it is as wide as the flame is there (high up the flame is a wide bell, far wider than the nozzle), capped so that
             // one oversized effect box cannot make a giant column
             if (g.smoothFlameW > 0f && SmokeTuning.WaterfallHandoffWidth > 0f)
-                currentRadius = Mathf.Max(currentRadius, Mathf.Min(0.5f * g.smoothFlameW * SmokeTuning.WaterfallHandoffWidth, 0.5f * SmokeTuning.NewTrailMaxRadius));
+                currentRadius = Mathf.Max(currentRadius, Mathf.Min(0.5f * g.smoothFlameW * SmokeTuning.WaterfallHandoffWidth, 0.5f * Mathf.Min(CapsuleTrail.JetRadius, SmokeTuning.NewTrailMaxRadius)));
 
             if (!SmokeTuning.NewTrail) return;
             float groundEase = surfDist > 0f
                 ? Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((surfDist - desiredStandoff - 1f) / 15f))
                 : 1f;
-            EmitTrail(g, groupSamples, aggThrottle, emitDensity, currentRadius, sizeFactor, centroid, avgForward, spawnPos, flameRgb, trailNearSurface, groundEase);
+            EmitTrail(g, groupSamples, aggThrottle, emitDensity, currentRadius, sizeFactor, centroid, avgForward, offsetDir, spawnPos, flameRgb, trailNearSurface, groundEase);
         }
 
         // The scene light of the flame: with Waterfall it follows Waterfall's own flame light (read, not guessed from the thrust), without it a physical estimate;
         // where the jet meets the ground a second light lights the structure around it.
-        private void ReportLight(TrackedGroup g, List<EngineSample> groupSamples, float aggThrottle, ref Color flameRgb, Vector3 centroid, Vector3 avgForward,
+        private void ReportLight(TrackedGroup g, List<EngineSample> groupSamples, float aggThrottle, Color flameRgb, Vector3 centroid, Vector3 avgForward,
                                  Vector3 offsetDir, bool surfaceClamped, float surfDist, float sizeFactor)
         {
             // the luminous power of the flame from the jet power of the engines (F * ve / 2) times the share that leaves as visible light (the hot alumina of a solid
@@ -479,7 +481,7 @@ namespace RaymarchedPlumeTrails
             float lightPower = Mathf.Clamp(lumW / (4f * Mathf.PI * 100f) / 1.1e4f, 0f, 10f) * airDim;
             if (WaterfallBridge.Available)
             {
-                Color wc = Color.black; float wi = 0f, wr = 0f; int wn = 0; HashSet<uint> seen = lightPartScratch; seen.Clear();
+                float wi = 0f, wr = 0f; int wn = 0; HashSet<uint> seen = lightPartScratch; seen.Clear();
                 for (int li = 0; li < groupSamples.Count; li++)
                 {
                     uint pid = groupSamples[li].partId;
@@ -488,11 +490,10 @@ namespace RaymarchedPlumeTrails
                     Part wp = null;
                     for (int pi = 0; pi < vessel.parts.Count; pi++) if (vessel.parts[pi].flightID == pid) { wp = vessel.parts[pi]; break; }
                     Color c1; float i1, r1;
-                    if (WaterfallBridge.ReadLight(wp, out c1, out i1, out r1) && i1 > 0f) { wc += c1 * i1; wi += i1; wr = Mathf.Max(wr, r1); wn++; }
+                    if (WaterfallBridge.ReadLight(wp, out c1, out i1, out r1) && i1 > 0f) { wi += i1; wr = Mathf.Max(wr, r1); wn++; }
                 }
                 if (wn > 0)
                 {
-                    flameRgb = wc / wi;
                     lightPower = Mathf.Clamp(wi, 0f, 10f);
                     lightRange = Mathf.Clamp(wr, 25f, 1500f);
                 }
@@ -509,7 +510,7 @@ namespace RaymarchedPlumeTrails
         }
 
         private void EmitTrail(TrackedGroup g, List<EngineSample> groupSamples, float aggThrottle, float emitDensity, float currentRadius, float sizeFactor,
-                               Vector3 centroid, Vector3 avgForward, Vector3 spawnPos, Color flameRgb, bool trailNearSurface, float groundEase)
+                               Vector3 centroid, Vector3 avgForward, Vector3 offsetDir, Vector3 spawnPos, Color flameRgb, bool trailNearSurface, float groundEase)
         {
             if (groupSamples.Count == 0) return;
 
@@ -541,7 +542,9 @@ namespace RaymarchedPlumeTrails
                 }
                 if (!g.nozzleKeys.TryGetValue(nozzle.nozzleId, out nozzleKey))
                 {
-                    nozzleKey = nextTrailKey++;
+                    // a separated or regrouped booster goes on with its own chain: a new one started a tick or more later and left a gap
+                    SolidNozzle known;
+                    nozzleKey = solidNozzles.TryGetValue(nozzle.nozzleId, out known) ? known.key : nextTrailKey++;
                     g.nozzleKeys.Add(nozzle.nozzleId, nozzleKey);
                 }
                 trailsPushed++;
@@ -553,13 +556,15 @@ namespace RaymarchedPlumeTrails
                 Vector3 nozzleForward = nozzle.forward.normalized;
                 float isp = nozzle.isp;
                 float exhaustSpeed = isp > 1f ? isp * 9.80665f : 2500f;
-                Vector3 nozzleSpawn = centroid + off + Quaternion.FromToRotation(avgForward, nozzleForward) * (spawnPos - centroid);
-                if (trailNearSurface) nozzleSpawn = spawnPos + off;
+                Quaternion tilt = trailNearSurface ? Quaternion.identity : Quaternion.FromToRotation(avgForward, nozzleForward);
+                Vector3 nozzleSpawn = centroid + off + tilt * (spawnPos - centroid);
                 // the start radius of a trail from one nozzle is its own, not the 5 m minimum of the group trail: boosters a few metres apart would overlap into one
                 // column from the first metre (the trails still merge as they widen, like the real plumes)
                 float startRadius = Mathf.Max(capR1 * 1.6f, 1.2f);
                 // THE JET of this nozzle, taken on where the smoke starts (the end of the flame): it moves through the air with the exhaust speed added to the speed of the rocket
                 CapsuleTrail.TrailMotion motion = JetMotion(airVelocity, nozzleForward, exhaustSpeed, nozzle.nozzleDiameter * 0.5f, Vector3.Distance(nozzle.position, nozzleSpawn), push);
+                // thrown the way the emission point is bent: along the bare release axis the two laws met in a kink at an angle of attack
+                motion.direction = tilt * offsetDir;
                 // LIT AGAIN IN FLIGHT: the jet throws fresh smoke back as far as a couple of hundred metres, into the stretch flown with the engine off.
                 // The throw grows with the distance flown since the engine was lit, so the gap stays empty. (Standing still there is no gap to keep.)
                 float relitAt;

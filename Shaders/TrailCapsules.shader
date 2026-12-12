@@ -293,8 +293,6 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _TrLook5;                       // x = gain of the light that shines through the thin parts of the smoke (silver lining), unclamped
             float4 _TrAerial;                      // inverse haze distance, strength, inverse scale height, body radius
             float4 _TrHaze;                        // rgb = colour of the haze (the sky at the horizon)
-            float4 _TrFlame;                       // xyz = the engine (trail frame), w = range of its light (m)
-            float4 _TrFlameCol;                    // rgb = colour * strength of the light of the engine
             float4 _TrLamp[4];                     // the lights of the flames (EngineLights): xyz = place (trail frame), w = range (m)
             float4 _TrLampCol[4];                  // rgb = colour * intensity, zero = no lamp
             float4 _TrKsa;                         // x = 1: physical lighting (sun scattering + sky light, added, not a palette blend), y = sun brightness, z = sky brightness, w = dark edge
@@ -568,16 +566,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             }
 
             // the noise, its scale tied to the radius and blended over two octaves (no popping when the plume grows)
-            float ErodeNoise(float3 p, float radius, bool lite, float foot)
+            float ErodeNoise(float3 p, float radius, float foot)
             {
                 float f = _TrLook.w * 80.0 / max(radius, 0.2);                 // frequency in 1 / m
                 float lg = log2(f);
                 float lo = exp2(floor(lg));
                 float bl = frac(lg);
-                float n = lerp(Nz1(p * lo, NoiseMip(lo, foot)), Nz1(p * lo * 2.0, NoiseMip(lo * 2.0, foot)), bl);
-                if (lite) return n;                                         // the light march does not need the fine detail: half the texture fetches
-                float nd = lerp(Nz1(p * lo * 4.7 + 3.1, NoiseMip(lo * 4.7, foot)), Nz1(p * lo * 9.4 + 3.1, NoiseMip(lo * 9.4, foot)), bl);       // a finer detail, weaker
-                return lerp(n, nd, 0.05);          // the fine detail is almost off: it is what made the surface look like sandpaper
+                return lerp(Nz1(p * lo, NoiseMip(lo, foot)), Nz1(p * lo * 2.0, NoiseMip(lo * 2.0, foot)), bl);
             }
 
             float Density(float3 p, uint2 blockMask, out float prof, out float radius, out float noiseProf, out float gap, out float samplingRadius, bool lite, bool viewRay, float axisMotionWeight, float foot)
@@ -587,7 +582,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 noiseProf = 0.0;
                 if (prof <= 0.0) return 0.0;
                 if (_TrCostView > 0.5) gNoiseEvaluations++;
-                float n = ErodeNoise(p, radius, lite, foot);
+                float n = ErodeNoise(p, radius, foot);
                 // the billows: a slow noise moves the edge of the shape by a good part of the radius (big lobes, not only fine grain)
                 float fb = _TrLook.w * 80.0 / max(radius, 0.2) * _TrLook3.z;
                 float lgb = log2(fb); float lob = exp2(floor(lgb));
@@ -626,13 +621,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // THE INNER FILL: the noise shapes the surface, not the inside. Eroded deep inside, the thin smoke showed the contours of the noise through
                 // itself (plates and terraces); from the fill profile inward it fades to a solid core
                 if (_TrLook6.x > 0.0) core = max(core, smoothstep(_TrLook6.x, min(_TrLook6.x + 0.3, 1.0), profIn + (n - 0.5) * _TrLook6.y) * dmul);      // its edge is moved by the noise too: a smooth fill edge showed as a straight band where the lobes were eroded
-                // THE POWDER: a thin, light fringe around the solid edge, made of fine grains (a few metres) - the smoke does not end on a line, it thins out in dust that
-                // the light goes through. Only where the shape is near its edge; the core stays solid.
-                if (lite || _TrLook5.z <= 0.0) return core;                  // no powder: no fetches for it
-                float fr = smoothstep(-0.22, 0.02, shape) * (1.0 - smoothstep(0.02, 0.25, shape));
-                float fine = lerp(Nz1(p * lob * 14.0 + 5.1, NoiseMip(lob * 14.0, foot)), Nz1(p * lob * 28.0 + 5.1, NoiseMip(lob * 28.0, foot)), frac(lgb));       // blended between the two octaves like the others: no seams where the octave changes
-                float powder = fr * smoothstep(0.0, 0.25, profIn) * pow(saturate(fine * 1.3 - 0.25), 2.2) * _TrLook5.z * dmul * 0.35;
-                return max(core, powder);
+                return core;
             }
 
             float AerialDensity(float3 fromCenter)
@@ -693,7 +682,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float raw0 = SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, suv);
                 float eye = LinearEyeDepth(raw0);
                 float3 camFwd = -UNITY_MATRIX_V[2].xyz;
-                float tScene = raw0 > 0.00001 ? eye / max(dot(Dw, camFwd), 1e-4) : 1e9;
+                float tScene = raw0 > 0.0 ? eye / max(dot(Dw, camFwd), 1e-4) : 1e9;
 
                 // Keep exact block intersections and use their span to lay out
                 // narrower depth slices near the eye. The chunks refine each list.
@@ -795,13 +784,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     // axial translation close to the eye while retaining radial motion.
                     float axisMotionWeight = _TrMotionEnabled > 0.5 ? smoothstep(0.0, 18.0, tt) : -1.0;
                     float den = Density(p, sampleMask, prof, rad, nprof, gap, samplingRadius,
-                        _TrLod > 0.0 && tt > 6000.0 / _TrLod, true, axisMotionWeight, max(ds, 0.1));
+                        false, true, axisMotionWeight, max(ds, 0.1));
                     float3 pdisp = gPrevDisp;
                     float heat = gHeat;
                     float soot = gSoot;
-                    // the step: 0.075 of the radius here + 0.007 of the distance (the longer the further, like the trail renderer of KSA), longer by up to 2x while the ray is
+                    // the step: 0.075 of the radius here + 0.002 of the distance (the longer the further, like the trail renderer of KSA), longer by up to 2x while the ray is
                     // nearly opaque (what lies behind barely shows); the level of detail slider raises the distance share
-                    float stepDistanceScale = 0.0035 * (1.0 + _TrLod);
+                    float stepDistanceScale = 0.002 * (1.0 + _TrLod);
                     float lowT = min(1.0 / max(T, 1.0 / 255.0), 2.0);
                     float stepRadius = samplingRadius > 0.0 ? min(rad, samplingRadius) : rad;
                     if (prof <= 0.0)
@@ -942,11 +931,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         // it is a light, not an albedo); the beam keeps the colour of the sun (red at a low sun) and dies in the thick parts (exp(-depth))
                         lit += sunCol * (exp(-dl * 1.6) * directPh * _TrLook5.x * day) * (1.0 - _TrKsa.x);      // (the physical light has its own direct lobe)
                         // the light of the engine's flame: falls off with the distance from it (the smoke next to the nozzle glows)
-                        float3 dfl = p - _TrFlame.xyz;
-                        float fl = 1.0 / (1.0 + dot(dfl, dfl) / max(_TrFlame.w * _TrFlame.w, 1.0));
-                        float3 flameLit = _TrFlameCol.rgb * (fl * fl);
                         // THE LIGHT OF THE FLAMES (EngineLights; the scene itself is not lit by this mod): the smoke near a burning engine takes its colour,
-                        // by day and by night, with the falloff of a point light
+                        // by day and by night. The intensity is the light at 10 m (LaunchSmokeController) and falls with the square of the distance; the
+                        // range only ends it
                         // (the first slot is the first one filled: dark there = no flame burns, nothing to add up)
                         [branch] if (any(_TrLampCol[0].rgb > 0.0))
                         {
@@ -954,14 +941,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             for (int li = 0; li < 4; li++)
                             {
                                 float3 toLamp = p - _TrLamp[li].xyz;
-                                float x2 = dot(toLamp, toLamp) / max(_TrLamp[li].w * _TrLamp[li].w, 1.0);
-                                lamps += _TrLampCol[li].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 25.0 * x2));
+                                float d2 = dot(toLamp, toLamp), x2 = d2 / max(_TrLamp[li].w * _TrLamp[li].w, 1.0);
+                                lamps += _TrLampCol[li].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 0.01 * d2));
                             }
-                            lamps *= 0.5 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                    // the rim gets more of it than the core
+                            lamps *= 0.35 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                    // the rim gets more of it than the core
                             lamps /= 1.0 + max(lamps.r, max(lamps.g, lamps.b));                // a lamp can be 10 strong: the smoke next to it must not turn white
-                            flameLit = max(flameLit, lamps);
+                            lit += lamps;
                         }
-                        lit += flameLit;
                         float stepT = exp(-den * stretch);
                         float a = 1.0 - stepT;
                         // THE HOT EXHAUST GLOWS: next to the nozzle the gas is still hot (a light of its own, not lit), orange fading into the grey smoke;

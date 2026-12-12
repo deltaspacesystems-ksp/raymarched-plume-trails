@@ -1,12 +1,8 @@
 // The mist a liquid engine blooms into in thin air (AltitudeMist.cs): a body of revolution around the exhaust axis, marched per ray.
 // No glow of its own - it is smoke-like mist, lit by the sun (dark in the planet's shadow), by the planet below and by its engine's flame.
 //
-//   radius      flame           flare              tail
-//     rb |                       ______________-------------
-//        |                     /
-//        |                   /
-//     r0 |_______________ _/
-//        0               x0              x0 + lb                       L
+// The radius comes from the thrust and the pressures (AltitudeMist.Shape): a cone at the lip angle up to x1, then the boundary pushed on
+// by the exhaust against the air until the pressures are equal.
 Shader "RaymarchedPlumeTrails/AltitudeMist"
 {
     SubShader
@@ -36,12 +32,12 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
             float4 _SmokeBodyCentre;   // planet centre (world), w = radius (0 = no planet shadow)
             float4 _MistFrame;         // xyz = nozzle (world), w = length L
             float4 _MistAxis;          // xyz = exhaust direction, w = bounding radius
-            float4 _MistShape;         // r0 (radius at the flame end), rb (bloom radius), x0 (flame end), lb (flare length)
+            float4 _MistShape;         // r0 (radius of the flame), tan of the lip angle, x0 (flame end), x1 (end of the cone)
+            float4 _MistCurve;         // r1 (radius at x1), a, b, a / b: r^2 = r1^2 + 2 a d - b d^2 behind x1
             float4 _MistLook;          // strength, seed, time, steps
             float _MistWall;           // thickness of the skin as a share of the radius; 1 = filled, less = hollow inside
             float _MistIce;            // 0..1: how much of the mist is ice crystals
-            float _MistSlope;          // how fast the radius still grows behind the flare (m per m)
-            float _MistGlow;           // 0..1: more sunlight (the upper-atmosphere fan)
+            float _MistGlow;           // 0..1: how far the mist has opened: smoother, and a little more sunlit
             float4 _MistSun;           // rgb = colour of the sunlight at the nozzle
             float4 _MistPlanet;        // rgb = colour of the light the planet throws back (colour * albedo)
             float4 _MistFlame;         // rgb = colour * strength of the flame's light, w = its reach (m)
@@ -62,15 +58,16 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
 
             float Radius(float x)
             {
-                float r0 = _MistShape.x, rb = _MistShape.y, x0 = _MistShape.z, lb = _MistShape.w;
-                float t = saturate((x - x0) / lb), d = max(0.0, x - x0 - 0.4 * lb);
-                return lerp(r0, rb, t * t * (3.0 - 2.0 * t)) + _MistSlope * d * d / (d + 0.4 * lb + 1e-3);      // eased in: no crease where the cone starts
+                float x1 = _MistShape.w;
+                if (x < x1) return max(_MistCurve.x - (x1 - x) * _MistShape.y, 0.05);
+                float d = min(x - x1, _MistCurve.w);
+                return sqrt(max(_MistCurve.x * _MistCurve.x + 2.0 * _MistCurve.y * d - _MistCurve.z * d * d, 0.0025));
             }
 
             // extinction per metre at x along the axis, (y, z) across it
             float Density(float x, float3 across)
             {
-                float r0 = _MistShape.x, x0 = _MistShape.z, lb = _MistShape.w, L = _MistFrame.w;
+                float r0 = _MistShape.x, x0 = _MistShape.z, L = _MistFrame.w;
                 float R = Radius(x);
                 float q = length(across) / R;
                 if (q >= 1.25) return 0.0;
@@ -81,8 +78,8 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
                 // the lumps only move the edge and the inside of a skin: well inside a filled mist the second lookup would change nothing
                 float lumps = _MistWall < 1.0 || q > 0.38 ? Nz(n * 5.3 + 7.7) : 0.5;
                 // a thin skin has a sharper outside and smaller lumps, or the noise would tear it apart
-                float edge = q + 0.45 * lerp(0.4, 1.0, _MistWall) * (lumps - 0.5);
-                float body = (1.0 - smoothstep(lerp(0.9, 0.6, _MistWall), lerp(1.05, 1.1, _MistWall), edge))
+                float edge = q + 0.45 * lerp(0.4, 1.0, _MistWall) * (1.0 - 0.7 * _MistGlow) * (lumps - 0.5);      // opened wide: smooth, noise there reads as grain
+                float body = (1.0 - smoothstep(lerp(lerp(0.9, 0.6, _MistWall), 0.5, _MistGlow), lerp(1.05, 1.1, _MistWall), edge))
                              * (0.7 + 0.5 * saturate(q * q));                                              // a little denser towards the skin of the bloom
                 // HOLLOW: nothing inside the skin; what is left is denser, so that a thin skin does not fade away
                 float inner = 1.0 - _MistWall;
@@ -91,10 +88,10 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
                     float soft = min(0.08, inner);
                     body *= smoothstep(inner - soft, inner + soft, edge) / max(1.0 - inner * inner, 0.2);
                 }
-                float fadeIn = smoothstep(0.6 * x0, x0 + 0.15 * lb, x);                                   // out of the end of the flame
+                float fadeIn = smoothstep(0.6 * x0, 1.4 * x0, x);                                   // out of the end of the flame
                 float fadeOut = 1.0 - smoothstep(0.45 * L, L, x);
-                float depth = 2.4 * sqrt(r0 / R);                                                        // optical depth across: thins as it spreads
-                return _MistLook.x * depth / (2.0 * R) * body * saturate(0.25 + 1.5 * fibre) * fadeIn * fadeOut;
+                float depth = 2.4 * pow(min(r0 / R, 1.0), 0.7);     // optical depth across: the same gas round a wider ring (mass says 1/R; 0.7 so that it is still seen)
+                return _MistLook.x * depth / (2.0 * R) * body * lerp(saturate(0.25 + 1.5 * fibre), 0.9, 0.7 * _MistGlow) * fadeIn * fadeOut;
             }
 
             // 1 = the sun reaches p, 0 = the planet is in the way
@@ -158,14 +155,16 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
                     float3 p = o + D * t;
                     float x = dot(p, ax);
                     float R = Radius(x);
-                    float ds = max(0.22 * max(_MistWall, 0.3) * R, 0.7 * (length(p - ax * x) - 1.25 * R));
+                    // the skip towards the mist must not land inside it (the radius grows along a slanted ray, by up to the lip's slope): a long
+                    // step with its sample in the dense part is a white dot
+                    float ds = max(0.22 * max(_MistWall, 0.3) * R, (length(p - ax * x) - 1.25 * R) / (1.0 + 1.25 * _MistShape.y));
                     ds = max(ds, k < 0.5 * budget ? min(finest, 0.2 * R) : (t1 - t) / max(budget - k, 1.0));      // never coarser than the mist is narrow (a fan's box is huge)
                     ds = min(ds, t1 - t);
                     float ts = t + ds * jit;
                     p = o + D * ts;
                     x = dot(p, ax);
                     float sg = Density(x, p - ax * x);
-                    float w = T * (1.0 - exp(-sg * ds));
+                    float w = T * (1.0 - exp(-sg * min(ds, 0.5 * Radius(x))));      // one sample never stands for more than the mist is wide
                     distAcc += ts * w; distW += w;
                     T -= w;
                     t += ds;
@@ -176,7 +175,7 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
                 float3 mid = O + D * (distAcc / max(distW, 1e-5));
                 float mu = saturate(dot(D, _SmokeSunDir.xyz));
                 // mist scatters forward: brighter against the sun, ice crystals much more so
-                float3 light = _MistSun.rgb * (SunVisible(mid) * (0.62 + (0.55 + 1.2 * _MistIce) * mu * mu * mu * mu) * (1.0 + _MistGlow)) + 0.03;
+                float3 light = _MistSun.rgb * (SunVisible(mid) * (0.62 + (0.55 + 1.2 * _MistIce) * mu * mu * mu * mu) * (1.0 + 0.5 * _MistGlow)) + 0.03;
                 // PLANETSHINE: the lit planet below, as large as it looks from here; none over the night side
                 if (_SmokeBodyCentre.w > 0.0)
                 {
