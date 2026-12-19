@@ -35,7 +35,7 @@ public class BuildBundle
 
         BuildPipeline.BuildAssetBundles(
             outputDir,
-            BuildAssetBundleOptions.None,
+            BuildAssetBundleOptions.UncompressedAssetBundle,
             BuildTarget.StandaloneWindows64); // StandaloneLinux64 for a Linux build
 
         UnityEngine.Debug.Log("[BuildBundle] built to " + Path.GetFullPath(outputDir));

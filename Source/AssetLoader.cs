@@ -104,18 +104,11 @@ namespace RaymarchedPlumeTrails
         {
             if (assetsLoaded) return;
             assetsLoaded = true;
-            // Environment banner. "UI is there, bundle is there, nothing renders" is
-            // otherwise undiagnosable from a log - every requirement below can fail
-            // silently. Ask for these lines first in any blank-screen report.
-            Debug.Log(string.Format(
-                "[PlumeTrails] graphics: device={0} shaderLevel={1} computeShaders={2} " +
-                "3dTex={3} randomWrite={4} ARGBHalf3D={5}",
-                SystemInfo.graphicsDeviceType,
-                SystemInfo.graphicsShaderLevel,
-                SystemInfo.supportsComputeShaders,
-                SystemInfo.supports3DTextures,
-                SystemInfo.supportsComputeShaders ? "yes" : "n/a",
-                SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf)));
+            // the first lines to look for in any "no smoke" report: what the mod runs on
+            Debug.Log(string.Format("[PlumeTrails] version {0} on KSP {1}, Unity {2}, {3}", ModSettings.Version, Versioning.GetVersionString(), Application.unityVersion, SystemInfo.operatingSystem));
+            Debug.Log(string.Format("[PlumeTrails] graphics: {0}, {1}, shader level {2}, {3} MB; compute shaders {4}, 3D textures {5}, ARGBHalf {6}",
+                SystemInfo.graphicsDeviceName, SystemInfo.graphicsDeviceType, SystemInfo.graphicsShaderLevel, SystemInfo.graphicsMemorySize,
+                SystemInfo.supportsComputeShaders, SystemInfo.supports3DTextures, SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf)));
 
             // safe default ztest (LEqual), must be set before any smoke renders
             Shader.SetGlobalInt("_GlobalZTestMode", 4);
@@ -125,54 +118,47 @@ namespace RaymarchedPlumeTrails
 
             if (bundlePath == null)
             {
-                Debug.LogError("[PlumeTrails] AssetBundle '" + BundleFileName + "' not found. Expected it "
-                    + "in a 'Bundles' folder next to this plugin's own folder. Checked alongside the "
-                    + "assembly at: " + AssemblyDirectory()
-                    + " and at the legacy path GameData/" + BundleRelativePath);
+                Debug.LogError("[PlumeTrails] NO SMOKE: the shader bundle '" + BundleFileName + "' was not found, neither next to the plugin ("
+                    + AssemblyDirectory() + ") nor at GameData/" + BundleRelativePath + ". " + Reinstall);
                 return;
             }
 
-            Debug.Log("[PlumeTrails] Loading AssetBundle from: " + bundlePath);
+            FileInfo file = new FileInfo(bundlePath);
+            string what = bundlePath + " (" + file.Length + " bytes, written " + file.LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss") + ")";
+            Debug.Log("[PlumeTrails] loading the shader bundle " + what);
             AssetBundle bundle = AssetBundle.LoadFromFile(bundlePath);
             if (bundle == null)
             {
-                Debug.LogError("[PlumeTrails] AssetBundle.LoadFromFile returned null. The Unity version " +
-                    "used to build the bundle probably does not match KSP's.");
+                Debug.LogError("[PlumeTrails] NO SMOKE: Unity " + Application.unityVersion + " could not read the shader bundle " + what
+                    + ". The file is damaged, was replaced while the game was starting, or this Unity version cannot read it. " + Reinstall);
                 return;
             }
 
             // the composite shader has no material of its own, so it is loaded directly
-            ShaderCache.SmokeCompositeShader = bundle.LoadAsset<Shader>(SmokeCompositeShaderAssetName);
-            if (ShaderCache.SmokeCompositeShader == null)
-            {
-                Debug.LogError("[PlumeTrails] Composite shader '" + SmokeCompositeShaderAssetName +
-                    "' missing from the bundle - smoke will not be drawn. Rebuild the AssetBundle.");
-            }
-
-ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
-            if (ShaderCache.PlumeCoreShader == null)
-                Debug.LogWarning("[PlumeTrails] plume shader missing from the bundle (rebuild it) - no physical plumes");
-            CapsuleTrail.TrailShader = bundle.LoadAsset<Shader>("TrailCapsules");
-            if (CapsuleTrail.TrailShader == null) Debug.LogWarning("[PlumeTrails] capsule trail shader missing from the bundle (rebuild it)");
-            ShaderCache.AltitudeMistShader = bundle.LoadAsset<Shader>("AltitudeMist");
-            if (ShaderCache.AltitudeMistShader == null)
-                Debug.LogWarning("[PlumeTrails] altitude mist shader missing from the bundle (rebuild it) - no mist");
-            ShaderCache.HeatHazeShader = bundle.LoadAsset<Shader>("HeatHaze");
-            if (ShaderCache.HeatHazeShader == null)
-                Debug.LogWarning("[PlumeTrails] heat haze shader missing from the bundle (rebuild it) - no heat haze");
-
-            ShaderCache.SmokeVolumeSplatCompute = bundle.LoadAsset<ComputeShader>(SmokeVolumeSplatComputeAssetName);
-            if (ShaderCache.SmokeVolumeSplatCompute == null)
-            {
-                Debug.LogError("[PlumeTrails] Compute shader '" + SmokeVolumeSplatComputeAssetName + "' missing from the bundle.");
-            }
-            else
-            {
-                BakeNoiseTexture(ShaderCache.SmokeVolumeSplatCompute);
-            }
+            ShaderCache.SmokeCompositeShader = Load<Shader>(bundle, SmokeCompositeShaderAssetName, "no smoke at all");
+            ShaderCache.PlumeCoreShader = Load<Shader>(bundle, "PlumeCore", "no physical plumes");
+            CapsuleTrail.TrailShader = Load<Shader>(bundle, "TrailCapsules", "no smoke trails");
+            ShaderCache.AltitudeMistShader = Load<Shader>(bundle, "AltitudeMist", "no engine mist");
+            ShaderCache.HeatHazeShader = Load<Shader>(bundle, "HeatHaze", "no heat haze");
+            ShaderCache.SmokeVolumeSplatCompute = Load<ComputeShader>(bundle, SmokeVolumeSplatComputeAssetName, "no smoke at all (no noise)");
+            if (ShaderCache.SmokeVolumeSplatCompute != null) BakeNoiseTexture(ShaderCache.SmokeVolumeSplatCompute);
 
             // keep assets loaded (false) for the whole game session
             bundle.Unload(false);
+
+            if (ShaderCache.SmokeCompositeShader != null && CapsuleTrail.TrailShader != null && ShaderCache.NoiseTexture != null)
+                Debug.Log("[PlumeTrails] ready: shaders and noise loaded, smoke will be drawn in flight");
+            else
+                Debug.LogError("[PlumeTrails] NOT READY: the smoke will not be drawn. The reason is in the [PlumeTrails] errors above.");
+        }
+
+        private const string Reinstall = "Close the game and reinstall the mod (the Plugins and the Bundles folder); if it happens again, send the whole KSP.log.";
+
+        private static T Load<T>(AssetBundle bundle, string name, string without) where T : UnityEngine.Object
+        {
+            T asset = bundle.LoadAsset<T>(name);
+            if (asset == null) Debug.LogError("[PlumeTrails] '" + name + "' is missing from the shader bundle: " + without + ". " + Reinstall);
+            return asset;
         }
 
         // RELOADING THE SHADERS WHILE THE GAME RUNS (Ctrl+Shift+B): the bundle file is read again, the new shaders are put into the materials that already exist
@@ -258,25 +244,23 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
             // KSP forced to OpenGL or DX9 is the usual cause; this needs SM5.0.
             if (!SystemInfo.supportsComputeShaders)
             {
-                Debug.LogError("[PlumeTrails] GPU/graphics API reports NO compute shader support (device: "
-                    + SystemInfo.graphicsDeviceType + "). The noise volume cannot be baked and the smoke "
-                    + "will not render. If KSP was launched with -force-glcore, -force-opengl or "
-                    + "-force-d3d9, remove that flag so it runs on DirectX 11.");
+                Debug.LogError("[PlumeTrails] NO SMOKE: this graphics mode (" + SystemInfo.graphicsDeviceType + ") has no compute shaders. The mod needs DirectX 11 or 12: "
+                    + "remove -force-glcore, -force-opengl or -force-d3d9 from the launch options.");
                 return;
             }
 
             if (!SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf))
             {
-                Debug.LogError("[PlumeTrails] ARGBHalf render textures are unsupported on this device ("
-                    + SystemInfo.graphicsDeviceType + ") - cannot bake the noise volume.");
+                Debug.LogError("[PlumeTrails] NO SMOKE: the graphics card cannot make ARGBHalf render textures (" + SystemInfo.graphicsDeviceName + ", "
+                    + SystemInfo.graphicsDeviceType + "). Update the graphics driver; if that does not help, the card is too old for the mod.");
                 return;
             }
 
             // FindKernel throws on a missing kernel; one is missing when the bundle has no code for this graphics API
             if (!compute.HasKernel("BakeNoise"))
             {
-                Debug.LogError("[PlumeTrails] no 'BakeNoise' compute kernel for " + SystemInfo.graphicsDeviceType +
-                    " in the AssetBundle, the smoke has no noise. Start KSP with -force-d3d11 or update the mod.");
+                Debug.LogError("[PlumeTrails] NO SMOKE: the shader bundle has no noise code for " + SystemInfo.graphicsDeviceType
+                    + ". Start KSP with -force-d3d11, or install the newest version of the mod.");
                 return;
             }
             int kernel = compute.FindKernel("BakeNoise");
@@ -297,9 +281,8 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
             // writable 3D target can be refused even where compute itself is supported.
             if (!tex.Create())
             {
-                Debug.LogError("[PlumeTrails] Failed to create the " + NoiseResolution + "^3 ARGBHalf 3D "
-                    + "render texture (randomWrite). The smoke will not render. Device: "
-                    + SystemInfo.graphicsDeviceType + ", shader level " + SystemInfo.graphicsShaderLevel + ".");
+                Debug.LogError("[PlumeTrails] NO SMOKE: the graphics card refused the " + NoiseResolution + "^3 noise volume (" + SystemInfo.graphicsDeviceName
+                    + ", " + SystemInfo.graphicsDeviceType + ", shader level " + SystemInfo.graphicsShaderLevel + "). Update the graphics driver.");
                 return;
             }
 
@@ -328,7 +311,7 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
         private static void BakeWorleyTexture(ComputeShader compute)
         {
             int kb = compute.FindKernel("BakeWorley"), kn = compute.FindKernel("NormalizeWorley");
-            if (kb < 0 || kn < 0) { Debug.LogError("[PlumeTrails] the bundle has no BakeWorley kernel - rebuild the AssetBundle"); return; }
+            if (kb < 0 || kn < 0) { Debug.LogError("[PlumeTrails] NO SMOKE: the shader bundle is from another version of the mod (no BakeWorley code). " + Reinstall); return; }
             RenderTexture wt = new RenderTexture(NoiseResolution, NoiseResolution, 0, RenderTextureFormat.RHalf)
             {
                 dimension = UnityEngine.Rendering.TextureDimension.Tex3D,
@@ -339,7 +322,7 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
                 useMipMap = true,
                 autoGenerateMips = false
             };
-            if (!wt.Create()) { Debug.LogError("[PlumeTrails] could not create the worley noise volume"); return; }
+            if (!wt.Create()) { Debug.LogError("[PlumeTrails] NO SMOKE: the graphics card refused the billow noise volume (" + SystemInfo.graphicsMemorySize + " MB of graphics memory). Update the graphics driver or free graphics memory."); return; }
             ComputeBuffer stats = new ComputeBuffer(2, 4);
             stats.SetData(new uint[] { 0u, 0xffffffffu });
             compute.SetInts("_NoiseResolution", NoiseResolution, NoiseResolution, NoiseResolution);
@@ -380,29 +363,5 @@ ShaderCache.PlumeCoreShader = bundle.LoadAsset<Shader>("PlumeCore");
             });
         }
 
-        private static void LoadShaderFromMaterial(AssetBundle bundle, string materialAssetName, ref Shader target)
-        {
-            Material mat = bundle.LoadAsset<Material>(materialAssetName);
-            if (mat == null)
-            {
-                Debug.LogError("[PlumeTrails] Material '" + materialAssetName + "' missing from the bundle.");
-                return;
-            }
-
-            target = mat.shader;
-
-            // A shader can load fine and still be unusable - if it failed to compile for
-            // this GPU, Unity silently swaps in the error shader instead of raising.
-            if (!target.isSupported)
-            {
-                Debug.LogError("[PlumeTrails] Shader '" + target.name + "' is NOT supported on this GPU ("
-                    + SystemInfo.graphicsDeviceType + ", shader level " + SystemInfo.graphicsShaderLevel
-                    + "). It needs shader model 3.5 or better. The smoke will not render.");
-                return;
-            }
-
-            Debug.Log("[PlumeTrails] Loaded shader from '" + materialAssetName + "': " + target.name
-                + " (supported)");
-        }
     }
 }

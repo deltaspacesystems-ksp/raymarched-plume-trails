@@ -139,7 +139,7 @@ namespace RaymarchedPlumeTrails
                 yield return req.SendWebRequest();
                 if (req.isNetworkError || req.isHttpError)
                 {
-                    UnityEngine.Debug.Log("[PlumeTrails] update check: " + req.error + " (" + api + ")");
+                    UnityEngine.Debug.Log("[PlumeTrails] could not check for updates, the mod works normally: " + req.error + " (" + api + ")");
                     st = St.Idle; yield break;
                 }
                 try { rel = JsonUtility.FromJson<GhRelease>(req.downloadHandler.text); } catch { }

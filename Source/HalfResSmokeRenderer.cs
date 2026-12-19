@@ -63,7 +63,7 @@ namespace RaymarchedPlumeTrails
         // Where the smoke is laid over the picture. After the transparent queue (the default) it lies on top of everything transparent, clouds
         // included - and cloud layers write no depth, so smoke that is BEHIND a cloud deck is drawn over it. "Before clouds" puts it earlier, so
         // the transparent cloud layers are drawn over the smoke (right for smoke behind them, wrong for smoke in front of them): a switch to test.
-        private CameraEvent Stage { get { return SmokeTuning.SmokeLast ? CameraEvent.BeforeImageEffects : (SmokeTuning.SmokeBeforeClouds ? CameraEvent.BeforeForwardAlpha : CameraEvent.AfterForwardAlpha); } }
+        private CameraEvent Stage { get { return SmokeTuning.SmokeBeforeClouds ? CameraEvent.BeforeForwardAlpha : SmokeTuning.SmokeLast ? CameraEvent.BeforeImageEffects : CameraEvent.AfterForwardAlpha; } }
         private readonly Dictionary<Camera, CameraEvent> bufferStage = new Dictionary<Camera, CameraEvent>();
         private static readonly int HalfResId = Shader.PropertyToID("_RaymarchedPlumeTrailsHalfRes");
 
@@ -245,7 +245,7 @@ namespace RaymarchedPlumeTrails
             if (inited) return true;
             if (ShaderCache.SmokeCompositeShader == null)
             {
-                if (!noShaderLogged) { noShaderLogged = true; Debug.LogError("[PlumeTrails] No composite shader - half-res rendering is off and smoke will not draw. Rebuild the AssetBundle."); }
+                if (!noShaderLogged) { noShaderLogged = true; Debug.LogError("[PlumeTrails] NO SMOKE: the composite shader did not load. The reason is in the first [PlumeTrails] error above."); }
                 return false;
             }
             inited = true;
@@ -658,7 +658,7 @@ namespace RaymarchedPlumeTrails
                     cam.RemoveCommandBuffer(have, cb);
                     cam.AddCommandBuffer(Stage, cb);
                     bufferStage[cam] = Stage;
-                    Debug.Log("[PlumeTrails] smoke is now composited " + (SmokeTuning.SmokeLast ? "at the very END (before the image effects: after every cloud layer)" : SmokeTuning.SmokeBeforeClouds ? "BEFORE the transparent queue (cloud layers are drawn over it)" : "AFTER the transparent queue (smoke over the cloud layers)"));
+                    Debug.Log("[PlumeTrails] smoke is now composited " + (SmokeTuning.SmokeBeforeClouds ? "BEFORE the transparent queue (cloud layers are drawn over it)" : SmokeTuning.SmokeLast ? "at the very END (before the image effects: after every cloud layer)" : "AFTER the transparent queue (smoke over the cloud layers)"));
                 }
             }
 

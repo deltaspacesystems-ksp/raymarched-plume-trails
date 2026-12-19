@@ -72,9 +72,11 @@ namespace RaymarchedPlumeTrails
             resolved = true;
             try
             {
+                bool present = false;
                 foreach (AssemblyLoader.LoadedAssembly la in AssemblyLoader.loadedAssemblies)
                 {
                     if (la.assembly == null || la.name != "Waterfall") continue;
+                    present = true;
                     fxType = la.assembly.GetType("Waterfall.ModuleWaterfallFX");
                     Type effType = la.assembly.GetType("Waterfall.WaterfallEffect");
                     const BindingFlags F = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -82,12 +84,14 @@ namespace RaymarchedPlumeTrails
                     if (effType != null) { fEffRenderers = effType.GetField("effectRenderers", F); fEffName = effType.GetField("name", F); }
                     break;
                 }
-                Debug.Log("[PlumeTrails] Waterfall integration: " + (Available ? "available" : "Waterfall not found or changed"));
+                if (Available) Debug.Log("[PlumeTrails] Waterfall found: the smoke continues its flames");
+                else if (!present) Debug.Log("[PlumeTrails] Waterfall is not installed (it is not needed)");
+                else Debug.LogWarning("[PlumeTrails] this Waterfall version is not understood: the smoke does not follow its flames and its own smoke stays visible. Please report the Waterfall version.");
             }
             catch (Exception e)
             {
                 fxType = null;
-                Debug.LogWarning("[PlumeTrails] Waterfall integration off: " + e.Message);
+                Debug.LogWarning("[PlumeTrails] Waterfall support is off after an error (the rest of the mod works): " + e.Message);
             }
         }
 

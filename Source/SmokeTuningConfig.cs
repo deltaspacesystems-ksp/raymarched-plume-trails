@@ -176,7 +176,7 @@ namespace RaymarchedPlumeTrails
                 int fromPack = ApplyPack();
                 if (fromPack > 0 || Locked.Count > 0) Debug.Log("[PlumeTrails] RPT_SETTINGS: " + fromPack + " value(s) set by configs, " + Locked.Count + " locked");
             }
-            catch (Exception e) { Debug.LogWarning("[PlumeTrails] RPT_SETTINGS not applied: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[PlumeTrails] the settings from RPT_SETTINGS configs were not applied: " + e.Message); }
             try
             {
                 string path = FilePath;
@@ -204,7 +204,7 @@ namespace RaymarchedPlumeTrails
                 }
                 Debug.Log("[PlumeTrails] tuning.cfg loaded: " + applied + " changed values from " + path);
             }
-            catch (Exception e) { Debug.LogWarning("[PlumeTrails] tuning.cfg load failed: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[PlumeTrails] tuning.cfg could not be read, the default settings are used: " + e.Message); }
         }
 
         public static void Save()
@@ -228,7 +228,7 @@ namespace RaymarchedPlumeTrails
                 root.Save(path, "Raymarched Plume Trails - only the values you changed in the settings window (delete the file to go back to the defaults)");
                 Debug.Log("[PlumeTrails] tuning saved: " + written + " changed values to " + path);
             }
-            catch (Exception e) { Debug.LogWarning("[PlumeTrails] tuning.cfg save failed: " + e.Message); }
+            catch (Exception e) { Debug.LogWarning("[PlumeTrails] the settings could NOT be saved, the changes are lost when the game closes: " + e.Message); }
         }
 
         // Back to the compiled-in defaults, and removes the file so the next start is clean too.

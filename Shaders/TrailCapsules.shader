@@ -1047,11 +1047,6 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float _ShadowCastDistance;
             float _TrShadowOn;             // 0 = this trail casts no shadow on the scene (its own switch, next to the global strength)
             float _TrShadowDbg;            // > 0.5: developer test - tints the whole cast rectangle blue (the pass reaches the screen, whatever the shadow computes)
-            float _TrMaskMode;             // 1 = drawn into the sun's shadow mask (a light command buffer: the camera is rebuilt from our own matrices)
-            float _TrMaskFlip;
-            float4x4 _TrInvP;              // the camera's inverse projection (OpenGL convention) and camera -> world, for the mask mode
-            float4x4 _TrC2W;
-            float4 _TrZB;                  // the camera's own _ZBufferParams (mask mode)
 
             struct appdata { float4 vertex : POSITION; };
             struct v2fS { float4 pos : SV_POSITION; float4 scr : TEXCOORD0; float3 ray : TEXCOORD1; };
@@ -1129,26 +1124,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 if (_TrShadowOn < 0.5) return fixed4(1, 1, 1, 1);
                 if (_TrShadowDbg > 0.5) return fixed4(0.45, 0.65, 1.0, 1.0);
                 float2 uv = i.scr.xy / i.scr.w;
-                if (_TrMaskMode > 0.5 && _TrMaskFlip > 0.5) uv.y = 1.0 - uv.y;
                 float raw = SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uv);
-                float4 zb = _TrMaskMode > 0.5 ? _TrZB : _ZBufferParams;
+                float4 zb = _ZBufferParams;
                 if (1.0 / (zb.x * raw + zb.y) > 0.999) return fixed4(1, 1, 1, 1);          // Linear01Depth: the sky
                 float eye = 1.0 / (zb.z * raw + zb.w);                                      // LinearEyeDepth
-                float3 worldPos;
-                if (_TrMaskMode > 0.5)
-                {
-                    // inside the light's command buffer the camera matrices are not the camera's: the ray from our own (uv -> the view ray at depth 1 -> world)
-                    float4 vr = mul(_TrInvP, float4(uv * 2.0 - 1.0, 1.0, 1.0));
-                    float3 v = vr.xyz / vr.w;
-                    v /= max(-v.z, 1e-6);
-                    worldPos = mul(_TrC2W, float4(v * eye, 1.0)).xyz;
-                }
-                else
-                {
-                    float3 viewDir = i.ray / max(-i.ray.z, 1e-6);
-                    float3 worldDir = mul((float3x3)UNITY_MATRIX_I_V, viewDir);
-                    worldPos = _WorldSpaceCameraPos + worldDir * eye;
-                }
+                float3 viewDir = i.ray / max(-i.ray.z, 1e-6);
+                float3 worldDir = mul((float3x3)UNITY_MATRIX_I_V, viewDir);
+                float3 worldPos = _WorldSpaceCameraPos + worldDir * eye;
 
                 float3 sunW = dot(_SmokeSunDir.xyz, _SmokeSunDir.xyz) > 0.0001 ? normalize(_SmokeSunDir.xyz) : normalize(float3(0.3, 0.8, 0.4));
                 if (dot(sunW, _SmokeUpDir.xyz) < -0.05) return fixed4(1, 1, 1, 1);          // the sun is down

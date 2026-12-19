@@ -206,7 +206,7 @@ namespace RaymarchedPlumeTrails
             }
             catch (Exception e)
             {
-                Debug.LogWarning("[PlumeTrails] engine plume configs not loaded: " + e.Message);
+                Debug.LogWarning("[PlumeTrails] the engine configs (RPT_ENGINE) were not read, the built-in engine types are used: " + e.Message);
             }
         }
 

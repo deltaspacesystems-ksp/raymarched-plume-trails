@@ -156,7 +156,7 @@ namespace RaymarchedPlumeTrails
             catch (System.Exception e)
             {
                 failed = true;
-                Debug.LogError("[PlumeTrails] altitude mist switched off: " + e);
+                Debug.LogError("[PlumeTrails] the engine mist stopped after an error and stays off until the next flight: " + e);
                 foreach (Mist m in mists.Values) Show(m, false);
             }
         }

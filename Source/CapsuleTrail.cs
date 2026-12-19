@@ -287,8 +287,8 @@ namespace RaymarchedPlumeTrails
                     int k; seen.TryGetValue(nd.chain, out k); seen[nd.chain] = k + 1;
                     if (count[nd.chain] == 1 && now - nd.t > 1f) continue;          // a node that joins to nothing draws nothing
                     bool edge = k == 0 || k == count[nd.chain] - 1;                  // the first and the last node of a chain stay
-                    if (!edge && !FarEnough(thinLast[nd.chain], nd.rel, share * RadiusAt(nd, now - nd.t))) continue;
-                    keep.Add(nd); thinLast[nd.chain] = nd.rel;
+                    if (!edge && !FarEnough(thinLast[nd.chain], Thrown(nd), share * RadiusAt(nd, now - nd.t))) continue;
+                    keep.Add(nd); thinLast[nd.chain] = Thrown(nd);
                 }
                 if (keep.Count <= 1900 || share > 20f) break;
             }
@@ -297,6 +297,9 @@ namespace RaymarchedPlumeTrails
         }
 
         internal static bool FarEnough(Vector3d kept, Vector3d next, float spacing) { return (next - kept).sqrMagnitude >= (double)spacing * spacing; }
+
+        // where the jet takes the smoke of a node: two nodes born on one spot lie far apart when the nozzle has turned between them
+        private static Vector3d Thrown(Node n) { return n.rel + n.jetDir * (double)(n.jetPush * n.jet.MaxTravel); }
 
         // a chain that carries on another one (the same smoke under a new key) starts at the old one's tip: starting at its own first push left a gap of speed * 0.02 s
         internal void Continue(int fromEmitter, int toEmitter)
@@ -665,7 +668,7 @@ namespace RaymarchedPlumeTrails
                     float tolerance = Mathf.Min(rb0 * 0.06f * lodK, 4f);
                     float ri0 = Mathf.Lerp(RadiusAt(a0, now - a0.t), RadiusAt(c0, now - c0.t), (float)h0);
                     // wide old smoke needs far fewer capsules than were laid: dozens of them on one spot cost a frame and change nothing
-                    if (a0.phase == b.phase && b.phase == c0.phase && !FarEnough(a0.rel, c0.rel, 0.5f * rb0)) continue;
+                    if (a0.phase == b.phase && b.phase == c0.phase && !FarEnough(Thrown(a0), Thrown(c0), 0.5f * rb0)) continue;
                     if (a0.phase == b.phase && b.phase == c0.phase && error < tolerance && Mathf.Abs(rb0 - ri0) < tolerance && c0.t - a0.t < 0.6f && (a0.jetDir * (a0.jetPush * a0.jet.MaxTravel) - c0.jetDir * (c0.jetPush * c0.jet.MaxTravel)).sqrMagnitude < 4.0) continue;
                 }
                 if (prevOfChain.TryGetValue(b.chain, out pi))

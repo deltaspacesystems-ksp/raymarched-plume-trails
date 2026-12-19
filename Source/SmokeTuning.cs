@@ -18,16 +18,7 @@ namespace RaymarchedPlumeTrails
 
         // Surface bumpiness. Above ~0.9 it shreds the volume into flat scraps.
         public static float DetailStrength = 0.966851f;
-        // 0 = noise frequency fixed in world space, 1 = it tracks puff size. Size-tracking
-        // rescales the field as puffs grow, which makes the pattern swim.
-        // Now 0.5 (28 IX): at 0 the noise wavelength is fixed in metres, so a big grown
-        // puff is many wavelengths across and the lumps average out to a smooth blob -
-        // small puffs looked great, big ones had no structure. Half tracking gives big
-        // puffs bigger lumps; growth past the limit is now slow (SrbPostLimitGrowth),
-        // which keeps the swim this trades against small.
         public static float EdgeErosionStrength = 0.85f; // frays the outer rim
-        // Fine grain, separate from DetailStrength: detail makes the lobes, grain textures
-        // between them. Grain finer than a march step averages out and flickers.
 
         // The warp is what makes LUMPS; DetailStrength only roughens the surface, because
         // coverage has headroom just in the thin shell around the capsule. Strength is how
@@ -39,22 +30,11 @@ namespace RaymarchedPlumeTrails
         // coherent, made worse by a moving warp field on top of it. Smaller, safer step
         // up from the original 18/0.8 instead of the full jump.
         public static float SilhouetteWarpStrength = 20f;
-        // Swirl on top of the warp. Eased back alongside the warp, same reason.
         // Lower = bigger features.
         public static float SilhouetteNoiseScale = 0.129779f;
 
-        // Ambient, washout and shadow darkness all set the same thing - lit-to-shaded
-        // contrast - so they have to be moved together. Pushing ambient and washout up at
-        // once clips the whole volume to white, which reads as flat AND glaring.
-        // Lowered from 0.20 alongside MultiScatterIntensity (27 IX, same "za plaski"
-        // report): the two together were the flattening culprit, not shadow strength
-        // itself (already at 1.0, the ceiling).
-        // 29 IX: shading retuned against the NVIDIA Mie cloud figure using the offscreen
-        // preview. Their shade is NEUTRAL grey, soft and bright (multiple scattering fills
-        // shadows); ours was dark blue with hard-edged patches. AmbientFloor, ShadowExtinction,
-        // LightReach, ShadowStrength, ShadowDarkness (and its dark-end colour in Apply), Washout,
-        // LightSizeScaling and DetailShadeStrength were moved together - they all set the same
-        // lit-to-shaded contrast, so change them together.
+        // AmbientFloor, ShadowExtinction, LightReach, ShadowStrength and ShadowDarkness all set the lit-to-shaded contrast, so change them
+        // together. Their shade is meant to be neutral grey, soft and bright (retuned against the NVIDIA Mie cloud figure).
         public static float AmbientFloor = 0.432873f;        // lower = deeper shadows
         // Fraction of the real extinction the shadow ray sees. Lower = softer gradient.
         // 0.12 was near the top of the range and that is the binary regime: exp() over a
@@ -68,36 +48,13 @@ namespace RaymarchedPlumeTrails
         // How far the shadow ray reaches. Must be comparable to the cloud's own thickness,
         // or a ray dies inside the lobe it started in and lobes never shadow each other.
         public static float LightReach = 320.028f;
-        // Hierarchical billows whose lattice follows the local puff radius (see
-        // ApplyDetailBuildup): 0 = old single fixed-size detail, 1 = fully billows. Cell is
-        // the largest lobe size relative to the radius.
-        // Rim erosion with the billow noise (breaks the edge into detached clumps and wisps) and
-        // rim feathering. The cheap shadow density erodes the same way, so the shadow ray does
-        // not see phantom mass where the rim was carved away.
-        // 29 IX, third pass: erosion 0.5 -> 0.1 and warp 20 -> 30 with a size-relative amplitude.
-        // Strong erosion made ragged, oddly shaped detached fragments in flight (they read as ugly,
-        // not as cumulus). The shape now comes from the silhouette warp (lobes), with only a
-        // little erosion left to feather the rim.
-        // ---- KSA-inspired rendering (29 IX; ideas only, own implementation) ----
-        // Threshold erosion (Horizon Zero Dawn): the capsule's LINEAR radial profile is compared
-        // against multi-octave noise, so the visible surface is displaced by the noise itself -
-        // real round lobes and detached clumps - while the core stays solid. Depth = how deep into
-        // the radius the noise may cut, Sharp = edge softness, Boost = scales the profile (the linear
-        // profile is smaller than the old smoothstep coverage, so 1.3 restores the body size).
-        // Supersedes LobeMix (now 0) and BillowErode (now 0), which did the same job badly.
-        // Lobes standing out past the capsule (fraction of the radius, 0 = off) and a bright additive rim.
-        // Liquid-engine exhaust is water vapour: this floor on its lit-ness and this pull toward white make it
-        // brighter and whiter than SRB smoke. FineDetail adds a small-scale octave so big puffs are not smooth.
         // Bake the noise volume from periodic gradient (Perlin / simplex-like) noise instead of value noise: isotropic,
         // no blocky lattice-aligned streaks. Applied when the volume is baked, i.e. at the next game start.
-        // Version of the saved tuning.cfg layout. When a build changes the DEFAULT of a value (see
-        // SmokeTuningConfig.ResetBelow), an older saved file must not keep pinning the old one.
         public static bool GradientNoise = true;
         // Aerial perspective: how strongly far-away smoke is pulled toward the sky colour, and the distance (m, at sea
         // level) at which 63% of the contrast is gone. The haze thins with the air density at the camera.
         public static float AerialStrength = 0.6f;
         public static float AerialDistance = 14000f;
-        // Heat haze over the nozzle: screen-space refraction of what is behind the hot exhaust.
         // Physical plumes: the free jet of each burning nozzle (shock cells, Mach disk, core, afterburning), drawn volumetrically
         public static bool PhysicalPlumes = false;        // off by default: Waterfall draws the flame; switch on to replace it with the physical plume
         public static float PlumeExposure = 2.5f;
@@ -109,10 +66,6 @@ namespace RaymarchedPlumeTrails
         public static int PlumeSteps = 56;
         public static int PlumeMaxEngines = 16;
         public static bool PlumeHideWaterfall = true;     // switch off Waterfall's flame while ours is drawn
-        // Pad fluid: a GPU smoke solver around the launch pad. The pad, trench and deflector are real obstacles (heights found with
-        // rays), the jet hits them, is turned, confined, flows out of the trench and rolls up into billows by itself. Replaces the
-        // billows-on-rails pad cloud while it runs (needs compute shaders).
-        // Removed from the mod (the pad effects return as a module of the Core, the explosions are not part of the trail): switched off for good, whatever a config says
         public static bool SmokeLast = true;               // composite the smoke at the very end (before the image effects): after EVE's volumetric clouds, which know nothing of the smoke and cover it when a cloud lies on the same ray
         public static bool SmokeBeforeClouds = false;      // composite the smoke before the transparent queue: cloud layers (no depth) are then drawn over it
         public static bool PlumeDeflect = true;           // the physical plume is turned by the surface it hits (flame deflector, trench floor)
@@ -127,21 +80,13 @@ namespace RaymarchedPlumeTrails
         public static float AltitudeMistCeiling = 150f;    // km: no mist above this; above the atmosphere it is the vacuum bloom
         public static bool AltitudeMistWallManual = false; // off: the wall comes from the engine and the place (AltitudeMist.Character)
         public static float AltitudeMistWall = 1f;         // by hand: 1 = filled; less = hollow inside, the number is the wall as a share of the radius
+        // Heat haze over the nozzle: screen-space refraction of what is behind the hot exhaust.
         public static bool HeatHaze = true;
         public static float HeatHazeStrength = 0.3f;     // overall, also scaled by throttle and air density
         public static float HeatHazeAmount = 0.1f;        // displacement size
         public static float HeatHazeLengthDiameters = 14f; // length of the hot region, in nozzle diameters
         public static float HeatHazeScale = 1.6f;         // noise cell size (m)
         public static float HeatHazeSpeed = 30f;          // m/s, how fast it streams away from the nozzle
-        // Multiple scattering (Wrenninge / Nubis): indirect light = BeerMS(density toward the sun)
-        // times a dark-edge factor (small at the rim, 1 inside). 0 = old constant floor.
-        // Sky ambient occlusion from the radial profile instead of a 3-sample march (cheaper).
-        // Borrowed from EVE (LGhassen): normal-based diffuse (bumps facing the sun brighter, away
-        // darker; the normal comes from the density falling toward the sun) and a glow on thin
-        // translucent edges (silver lining), stronger when looking toward the light.
-        // Amplitude of the light-march and primary-march dithers (1 = old full strength).
-        // Full strength put a fine stipple over the whole surface; offscreen A/B at 0.15-0.3
-        // removed it without visible banding. Raise if terraces show up in game.
         // Eased from 1.0 (27 IX): at full strength, litness comes ONLY from the
         // self-shadow march (shadedLit) - zero floor from the phase/ambient-driven
         // flatLit path. On a long, thin, self-occluding column that means a spot the
@@ -173,14 +118,6 @@ namespace RaymarchedPlumeTrails
         public static float SkyTint = 0f;
         public static float GroundTint = 0f;
 
-        // Scattering. This group decides whether the smoke reads as a thick volume or as a
-        // lit surface. ForwardScatterG is the Henyey-Greenstein eccentricity: high gives a
-        // bright rim towards the sun, 0 is uniform and flat.
-        // Mie phase function (HG+Draine blend, Jendersie & d'Eon 2023): one droplet-size
-        // dial replaces the hand-tuned two-lobe HG scheme below. Fitted over 5-50 um; the
-        // shader clamps to 3-50. Smaller = broader, softer scattering; larger = sharper
-        // forward peak. Off falls back to ForwardScatterG/MultiScatterG for A/B comparison.
-
         // --- REAL PHYSICS mode (experimental, 2 X 2026) --------------------------------------
         // Replaces the hand-tuned puff kinematics with a Lagrangian entrainment model: each puff is a
         // parcel of exhaust that entrains air (Morton-Taylor-Turner), is buoyant in the real atmosphere,
@@ -190,10 +127,6 @@ namespace RaymarchedPlumeTrails
         public static float PhysExhaustTemp = 2000f;      // K at the nozzle exit (solid motor)
         public static float PhysRadiusScale = 1.0f;       // visual size of the puff relative to its physical radius
         public static float PhysMaxDilution = 60f;        // cap on the jet dilution at the release point
-        // Directional light/shade from the column's own geometry: the side facing the sun is lit, the
-        // far side shaded, with a clear terminator line (0 = off). Independent of surface bumps, so it
-        // holds at any erosion depth.
-        // Darkens the sun-facing side of a billow, which stops it reading as a flat disc.
         // How far ambient follows the scene's light probe instead of the fixed colours.
         public static float SceneAmbientBlend = 1.0f;
         // Analytic sky ambient (30 IX, after the KSA comparison: their shaded side reads as
@@ -201,9 +134,6 @@ namespace RaymarchedPlumeTrails
         // paler horizon, warm twilight glow, dim at night, and a ground bounce tinted like grass
         // and scaled by how much sun reaches the ground. 0 = only the scene probe / fixed pair.
         public static float AnalyticAmbient = 0.75f;
-
-        // Ambient occlusion towards the sky. Without it a crevice between two lobes gets
-        // as much fill light as the lobe tops, which flattens the form.
 
         // Shadow the cloud casts onto the terrain and the vessel. 0 disables the pass
         // outright, which is also the first thing to try if it costs too much: it is a
@@ -235,7 +165,6 @@ namespace RaymarchedPlumeTrails
         public static float ShadowCastFloor = 0.3f;
         public static float ShadowCastDistance = 2500f;
         public static float ShadowCastSteps = 48f;
-        // 0 off, 1 = tint everything the pass reaches, 2 = tint only non-sky pixels.
         // Verbose per-second logging. Off by default - every line is a Debug.Log with a
         // stack trace and a disk write, landing exactly in the window where frame drops
         // get reported. Lives here rather than on the controller so the debug menu can
@@ -274,12 +203,6 @@ namespace RaymarchedPlumeTrails
         public static float EveCloudOcclusion = 1f;
         public static float EveCloudBase = 1.5f;          // km above sea level: the deck of clouds that can cover smoke
         public static float EveCloudTop = 5f;
-        // Volumetric explosions replace the stock blast effect (fireball + smoke cloud, size from the energy)
-        // Physics mode: the smoke's release radius is matched to the flame's width (x this) so it continues the flame
-        // Physical plumes: how far the exhaust may be diluted by entrained air and still count as visible smoke, as a
-        // multiple of the engine kind's own value (SRB 90, kerolox 45, methalox 30, hydrolox 22). 0 = no limit.
-        // Largest widening of a physical parcel's visible radius relative to its release radius (soft asymptote); keeps the
-        // column from being a needle at the engine and fat far behind. 0 = off.
         // largest shift of the heat haze, as a fraction of the screen
         public static float HeatHazeMaxShift = 0.003f;
         public static float NozzleThrustScale = 1f;
@@ -287,23 +210,6 @@ namespace RaymarchedPlumeTrails
         // relative to kerolox: liquid hydrogen exhaust is almost pure water vapour, methane burns clean
         public static float HydrogenPlumeVisibility = 0.9f;   // hydrogen exhaust is ~90 % water: it condenses to a dense white fog
         public static float MethanePlumeVisibility = 0.7f;
-
-        // Exponent on how a spreading solid-motor trail thins. 2 is mass conservation along
-        // a line (density ~ 1/r^2, optical depth ~ 1/r); 0 turns thinning off and the old
-        // column stays as dense as the new. Eased to 1.5 (27 IX): full mass-conservation
-        // thinning combined with the altitude bloom made the trail read as vanishing too
-        // quickly right behind the vehicle instead of thinning gradually - real launch
-        // smoke stays visibly opaque for longer than pure 1/r^2 predicts, because it is
-        // not actually a 1-D line source once it billows this wide.
-
-        // Sideways/downward kick given to puffs spawned near the ground (see
-        // groundImpingementRange/Speed in LaunchSmokeController), simulating exhaust
-        // deflecting off the pad. OFF by default (28 IX) after a report of it
-        // misbehaving hard - shooting smoke UPWARD - when the vessel sits at some exact
-        // angle relative to the pad. Root cause not found yet (the random per-puff
-        // lateral direction shouldn't depend on vessel orientation at all, so whatever
-        // is happening needs its own investigation) - EXPERIMENTAL, opt-in only until
-        // then.
 
         // --- solid-motor plume shape ---------------------------------------------------
 
@@ -317,16 +223,6 @@ namespace RaymarchedPlumeTrails
         // it, so the plume leaves along the flame and is then swept sideways as if nothing
         // were pushing it out of the nozzle.
         public static float SrbCrossflowBend = 2.0f;
-
-        // Draw the plume from the nozzle itself, on a curve through the flame, instead of
-        // starting it a jet-length behind the engine.
-        // Radius of the plume at the nozzle, as a fraction of the emission radius.
-        // How much the smoke FADES IN along the root from the nozzle to the first puff (0 = uniform, as before,
-        // 1 = fully faded at the nozzle). With it, the visible smoke starts about where the flame ends and the
-        // Spawn offset slider visibly moves that point.
-
-        // How long a motor keeps shedding thin, decaying smoke after it goes quiet, in
-        // seconds. 0 disables the tail and reproduces the old instant cutoff.
 
         // --- quality / performance ------------------------------------------------------
         // 0 Low, 1 Medium, 2 High, 3 Ultra. Low + temporal upscaling is the default (30 IX): it looks best.
@@ -517,17 +413,6 @@ namespace RaymarchedPlumeTrails
 
         // ---- simulation, read by LaunchSmokeController (not shader values) ----
 
-        // Puff size and spawn standoff, both in METRES - so both are tied to the scale of
-        // the system being flown. The defaults were tuned on stock Kerbin; on a real-scale
-        // system the rockets are several times larger and a trail sized for stock reads as
-        // far too thin next to the vehicle.
-        // Horizontal drift every puff converges to, in m/s. Coherent and cumulative, so
-        // small numbers travel a long way over a 150s life - see the note in Tick.
-
-        // Reference: Space Shuttle's twin SRBs - the plume billows out to many times the
-        // booster's own diameter within the first couple of seconds off the nozzle, not
-        // over a slow multi-second ramp. 18 was tuned for a slimmer trail; this is closer
-        // to that reference. See also SrbJetPhaseTime and clusterStartSize below.
         // Nozzle-size scaling: plume size follows the engine's physical diameter (part width
         // across the thrust axis) instead of just the engine count, so a small motor no
         // longer smokes like a giant one. The reference is the diameter that gets exactly
@@ -544,94 +429,16 @@ namespace RaymarchedPlumeTrails
         // Seconds between puffs while flying slowly; gaps between physics frames are filled by
         // interpolation anyway. Lower = denser chain, so single puffs no longer read as separate blobs.
         public static float SpawnInterval = 0.03f;
-        // Scales both spacing limits (as a fraction of the puff radius). Lower = puffs packed closer.
 
-        // --- engine-flame lighting of the smoke (30 IX) --------------------------------------
-        // The exhaust is a light source: smoke near the nozzle picks up warm orange light, strongest at
-        // the flame and fading with distance (1 / (1 + (d/range)^2)). 0 = off.
-        // Distance (m) at which the flame light has fallen to half, before the nozzle-size factor.
-        // Real Unity point lights for the engine flames (lights the pad, ground, rocket and scenery)
-        // Flame deflector / pad: water deluge steam and the glowing deflected flame
-        // Pad flow rays (experimental, off): rays find where the exhaust meets the pad and where it flows from there
-        // Pad cloud: billows on rails along the PadFlow paths (the Saturn V cloud); needs the pad flow rays, which it switches on
         // --- plume growth (30 IX, all live) --------------------------------------------------
         // Radius of the smoke at the nozzle, before the nozzle-size factor. Small = narrow start.
         public static float StartSize = 1.5f;
-        // Seconds for a puff to reach MaxPuffSize. Longer = gentler, more gradual widening.
-        // Shape of the non-SRB growth curve (1-(1-t)^n); only matters outside SRB mode.
         // Below this speed (m/s) puffs keep their full size; above SpeedThinTrailMax they shrink to
         // ThinTrailSizeMult of it (fast flight leaves a thinner trail).
         public static float SpeedBillowMin = 20f;
         public static float SpeedThinTrailMax = 500f;
         public static float ThinTrailSizeMult = 0.8f;
         public static float SpawnOffset = 32.2541f;
-
-        // --- landing cloud (28 IX) -------------------------------------------------------
-        // Number of FIXED, evenly-spaced rays the splash spreads along, once the
-        // exhaust-to-ground raycast connects - not a per-tick random-direction count any
-        // more. One puff is added to every ray each tick (see AddGroundPuff/
-        // BuildActiveOrderedList), so each ray keeps extending the same streak instead of
-        // scattering a new random heading every frame - the "jet stream" look asked for,
-        // rather than a puffy cloud.
-        // How far below the engine the ground raycast looks before giving up. Generous
-        // next to LandingCloudAltitude so the splash starts a little before the vessel
-        // is technically "on the ground" - real ground effect builds up over the last
-        // stretch of the descent, not instantaneously at touchdown.
-        // Multiplier on the splash reach, which itself follows KerbalFX ImpactPuffs
-        // (bimo1d, Unlicense): 10 m at low thrust to 28 m at full thrust, scaled up for
-        // engines larger than the reference. Ground effect is a close-range phenomenon.
-
-        // OFF by default. Retropropulsion is a liquid-engine manoeuvre, and in SRB-only
-        // mode the detector's only remaining effect was a false positive: a hard
-        // pitch-over could swing the nozzle close enough to the flight path to trip it,
-        // and the plume was then flung sideways and ahead as if the rocket were on fire.
-        // Radial speed given to a puff as it stagnates. Sets how wide the canopy opens.
-        // Speed of the jet leaving the nozzle into the airstream, before it stagnates.
-        // How much of the vessel's OWN speed the canopy is swept back at. 1 means the
-        // stagnated gas is fully at rest in the air, which is the physical case; lower
-        // keeps it hanging with the vehicle for longer.
-        // Extra metres the spawn point is pushed AHEAD of the vehicle while retro-burning,
-        // standing in for how far the plume penetrates before it stagnates. Without a
-        // standoff the canopy forms on top of the vessel instead of ahead of it.
-
-        // Altitude plume bloom - the "jellyfish". As ambient pressure falls the nozzle is
-        // increasingly underexpanded, so the exhaust stops being a column and flares into a
-        // huge translucent bell. It is the SAME plume as the launch column, not a second
-        // effect: driven by one continuous pressure term, a real ascent passes smoothly
-        // from one look to the other. Two discrete modes would visibly switch mid-flight.
-        // How the plume thins as it expands, as an exponent on the size boost.
-        //
-        // Derived rather than dialled in by hand, because the two are not independent: the
-        // same exhaust spread over a plume N times wider fills N^3 the volume, so density
-        // falls as 1/N^3, while the path a ray takes through it only grows as N. Optical
-        // depth therefore goes as 1/N^2 - which is why a real high-altitude plume is
-        // enormous and see-through at the same time.
-        //
-        // 2 is that physical value. Lower keeps more of the milky look, 0 disables
-        // thinning entirely and gives back a fat opaque column.
-        // Radial speed at full bloom. This is what opens the bell.
-        // Seconds for the bell to open. Deliberately short and separate from growthTime:
-        // at orbital speed even a few seconds is tens of kilometres of trail, and the
-        // plume is supposed to flare right behind the nozzle.
-        // Puff size multiplier at full bloom. Note the sign: the plume gets BIGGER with
-        // altitude, where the old altitude fade shrank it.
-        // Calibrated against Avalanche's SolidSmoke rather than set by eye. Its particle
-        // growth curve (logGrowScale) runs from 1x at sea level to 5x in vacuum; 150x was
-        // a guess that overshot by a factor of thirty and produced the balloons and giant
-        // spheres. A solid motor also burns out around 40-50km, well before the regime
-        // where anything like a jellyfish bloom would form.
-                // Multiplier on the EXCESS over the physical sqrt(pressure ratio) curve - see
-        // PlumeBloomWidth in LaunchSmokeController. 1 = the honest physical relation with
-        // no exaggeration; raise it if that still reads too subtle next to a reference
-        // photo once actually seen in-game.
-
-        // Ambient pressure (kPa) below which the bloom stops growing further. Real physics
-        // has no such floor - an underexpanded jet keeps widening all the way to vacuum -
-        // this exists purely so the box, sample count and puff density stay in a sane
-        // range once the air is functionally gone. 0.05 kPa is close to where a real-scale
-        // SRB burns out anyway, so it is rarely the limiting factor in practice.
-        // Thin air means a thin plume, but not an absent one - the jellyfish is faint and
-        // translucent, so alpha fades toward this floor rather than to zero.
 
         // Whether to emit at all on a body with no atmosphere. Off: this is a SMOKE
         // trail, and smoke needs air - the exhaust has nothing to entrain and nothing to
@@ -649,7 +456,6 @@ namespace RaymarchedPlumeTrails
                 new Color(SunlitBrightness, SunlitBrightness * 0.99f, SunlitBrightness * 0.97f));          // the colour of the sun at the smoke's place: ScattererSun.ApplyAt
             block.SetColor("_ShadowColor", Color.Lerp(
                 new Color(0.95f, 0.96f, 0.99f), new Color(0.30f, 0.34f, 0.42f), ShadowDarkness));
-
 
             // The tint dials interpolate from a grey of the SAME luminance, so changing hue
             // doesn't also change brightness. Both then blend towards the scene's own light

@@ -81,14 +81,14 @@ namespace RaymarchedPlumeTrails
             string path = ResolveLogoPath();
             if (path == null)
             {
-                Debug.LogWarning("[HairyBlob] Icons/logo.png not found - using a plain button icon.");
+                Debug.LogWarning("[PlumeTrails] Icons/logo.png not found, the toolbar button has a plain icon. Reinstall the mod to get it back.");
                 return null;
             }
 
             Texture2D full = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             if (!full.LoadImage(File.ReadAllBytes(path)))
             {
-                Debug.LogWarning("[HairyBlob] Icons/logo.png could not be decoded.");
+                Debug.LogWarning("[PlumeTrails] Icons/logo.png could not be read, the toolbar button has a plain icon.");
                 Destroy(full);
                 return null;
             }
