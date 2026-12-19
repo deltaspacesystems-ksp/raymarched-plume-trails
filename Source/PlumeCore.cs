@@ -76,11 +76,11 @@ namespace RaymarchedPlumeTrails
             catch (System.Exception e)
             {
                 failures++;
-                if (failures == 1) Debug.LogError("[PlumeTrails] plume failed: " + e);
+                if (failures == 1) Debug.LogError("[PlumeTrails] the physical plume failed (reported once): " + e);
                 if (failures >= 3)
                 {
                     disabledByErrors = true;
-                    Debug.LogError("[PlumeTrails] plume switched off for this session after repeated errors");
+                    Debug.LogError("[PlumeTrails] the physical plume is off until KSP restarts (3 errors), Waterfall flames are shown again. Please send the whole KSP.log.");
                     try { HideAll(); RestoreWaterfall(); } catch { }
                 }
             }

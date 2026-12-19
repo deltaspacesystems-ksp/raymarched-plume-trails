@@ -37,7 +37,7 @@ namespace RaymarchedPlumeTrails
             try { ok = BuildInner(cam, toSun); }
             catch (System.Exception e)
             {
-                if (!failed) { failed = true; Debug.LogError("[PlumeTrails] shadow maps failed and are off: " + e); }
+                if (!failed) { failed = true; Debug.LogError("[PlumeTrails] shadow maps stopped after an error, the smoke is drawn without them: " + e); }
             }
             Shader.SetGlobalFloat(onId, ok ? 1f : 0f);
         }
@@ -53,10 +53,10 @@ namespace RaymarchedPlumeTrails
             if (!SystemInfo.supportsComputeShaders || !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBFloat))
             {
                 failed = true;
-                Debug.LogWarning("[PlumeTrails] shadow maps need compute shaders and float render textures: off");
+                Debug.LogWarning("[PlumeTrails] shadow maps are off: this graphics mode has no compute shaders or float render textures. The smoke is still drawn.");
                 return false;
             }
-            if (material.passCount <= MapPass) { failed = true; Debug.LogError("[PlumeTrails] the trail shader has no shadow map pass: rebuild the AssetBundle"); return false; }
+            if (material.passCount <= MapPass) { failed = true; Debug.LogError("[PlumeTrails] the trail shader is from another version of the mod (no shadow map pass), the smoke has no shadow maps. Reinstall the mod."); return false; }
 
             int res = SmokeQuality.Current.shadowMapRes;
             for (int k = 0; k < Cascades; k++)

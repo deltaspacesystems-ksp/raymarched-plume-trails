@@ -123,6 +123,13 @@ Check (($sorted -join ',') -eq '0,1,5,5,7,9') "trail nodes are not kept in order
 $far = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('FarEnough', [Reflection.BindingFlags]'NonPublic,Static')
 Check (-not $far.Invoke($null, [object[]]@([Vector3d]::new(0, 0, 0), [Vector3d]::new(3, 0, 0), [single]4)) -and $far.Invoke($null, [object[]]@([Vector3d]::new(0, 0, 0), [Vector3d]::new(5, 0, 0), [single]4))) "thinning keeps a node only when it is far enough from the last one"
 
+# nodes born on one spot with the nozzle turned between them are not on one spot: merging them would straighten the bend
+$nodeType = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetNestedType('Node', [Reflection.BindingFlags]'NonPublic')
+$jet = [Activator]::CreateInstance($mod.GetType('RaymarchedPlumeTrails.TrailJet', $true)); $jet.stopRadius = 10
+$thrownAt = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('Thrown', [Reflection.BindingFlags]'NonPublic,Static')
+$ends = foreach ($side in 1, -1) { $node = [Activator]::CreateInstance($nodeType); $nodeType.GetField('jetDir').SetValue($node, [Vector3d]::new($side, 0, 0)); $nodeType.GetField('jetPush').SetValue($node, [single]1); $nodeType.GetField('jet').SetValue($node, $jet); $thrownAt.Invoke($null, [object[]]@($node)) }
+Check ([Math]::Abs($ends[0].x - 50) -lt 0.01 -and [Math]::Abs($ends[1].x + 50) -lt 0.01) "thrown smoke is compared where it lands ($($ends[0].x), $($ends[1].x))"
+
 $cap = $mod.GetType('RaymarchedPlumeTrails.TrailGpuGeometry').GetMethod('SegmentDistance', [Reflection.BindingFlags]'NonPublic,Static')
 $off = $cap.Invoke($null, [object[]]@([UnityEngine.Vector3]::new(50, 30, 0), [UnityEngine.Vector4]::new(0, 0, 0, 10), [UnityEngine.Vector4]::new(100, 0, 0, 10)))
 Check ($off -gt 12 -and $off -lt 20) "distance from the camera to a capsule of smoke ($off)"

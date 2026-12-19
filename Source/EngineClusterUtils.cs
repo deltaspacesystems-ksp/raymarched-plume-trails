@@ -401,7 +401,7 @@ namespace RaymarchedPlumeTrails
             }
             catch (System.Exception e)
             {
-                Debug.LogWarning("[PlumeTrails] PartDiameter failed for " + part.partInfo.name + ": " + e.Message);
+                Debug.LogWarning("[PlumeTrails] could not measure the width of the part " + part.partInfo.name + ": " + e.Message);
             }
             Debug.Log(string.Format("[PlumeTrails] nozzle size: part={0} diameter={1:F2}m",
                 part.partInfo != null ? part.partInfo.name : "?", diameter));
