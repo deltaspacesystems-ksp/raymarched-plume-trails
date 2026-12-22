@@ -46,6 +46,13 @@ namespace RaymarchedPlumeTrails
             return (float)(Math.Min(radius, limit) - rs);
         }
 
+        // how fast it still runs at that age (m/s); 0 once the jet is lost in the air
+        public float SpeedAt(float age)
+        {
+            float r = startRadius + Growth(age);
+            return r >= stopRadius ? 0f : speed * (nozzleRadius / r) * (nozzleRadius / r);
+        }
+
         // how far the smoke has moved along the jet beyond the start point
         public float Travel(float age) { return Growth(age) / EntrainmentRate; }
 

@@ -27,6 +27,39 @@ foreach ($h in 0, 100, 200, 500, 1000) {
     if ($h -eq 100) { Check ($d -gt 0.9) "still full at 100 m ($d)" }
     if ($h -eq 500) { Check ($d -lt 0.1) "next to nothing at 500 m ($d)" }
 }
+Check ($P::Miss(20, 0, 30, 9) -eq 0 -and $P::Miss(30, 0, 30, 9) -eq 9 -and $P::Miss(-3, 4, 5, 5) -eq 5 -and $P::Miss(0, -7, 30, 9) -eq 7) "a long hole catches along its whole length"
+# the nodes that go: while one slides away, both its neighbours still stand in their own places; few are left of a long hold
+$every = 0.2; $left = 0
+for ($o = 1; $o -lt 512; $o++) {
+    $s = $P::Stride($o); $gone = $P::GoneAge($o, $every)
+    Check ($P::Slide($o, $every, 0.59 * $gone) -eq 0 -and $P::Slide($o, $every, $gone) -eq 1) "node $o slides from 0 to 1"
+    foreach ($x in 0.61, 0.99) {
+        $age = $x * $gone; $older = $age + $s * $every
+        Check ($P::Slide($o - $s, $every, $older) -eq 0 -and $older -lt $P::GoneAge($o - $s, $every)) "the older neighbour of node $o stands"
+        Check ($age -lt $P::GoneAge($o + $s, $every) -and $P::Slide($o + $s, $every, $age - $s * $every) -eq 0) "the newer neighbour of node $o stands"
+        if ($s -gt 1) { Check (($age - 0.5 * $s * $every) -ge $P::GoneAge($o + $s / 2, $every)) "nothing is left between node $o and its neighbour" }
+    }
+    if ((500 - $o) * $every -lt $gone -and $o -le 500) { $left++ }
+}
+Check ($left -lt 50) "100 s of smoke are $left nodes"
+# steam is as thick as smoke at the opening, but soon see-through; the fire burns only in front of the opening
+Check ($P::Thin($P::Evaporation($true), 50) -eq 1 -and $P::Thin($P::Evaporation($false), 0) -eq 1) 'solid smoke does not evaporate, steam starts whole'
+Check ($P::Thin($P::Evaporation($false), 8) -lt 0.2 -and $P::Thin($P::Evaporation($false), $P::Life($false)) -lt 0.02) 'the steam is gone before its nodes are'
+$last = 1.01
+foreach ($r in 2.4, 3.5, 5, 7, 9) { $h = $P::Heat($P::Fire(100, 1, $true), 2.4, $r, 0); Check ($h -lt $last -or $h -eq 0) "the fire dies as the jet widens ($r m: $h)"; $last = $h }
+Check ($last -eq 0 -and $P::Heat(1, 2.4, 2.4, 0) -eq 1) 'full at the opening, out before the jet is four times as wide'
+Check ($P::Heat(1, 2.4, 2.4, $P::FireTime) -eq 0) 'no fire stays in smoke that stands still'
+Check ($P::Fire(100, 1, $false) -lt $P::Fire(100, 1, $true) -and $P::Fire(100, 0.1, $true) -lt 0.2) 'less fire in steam, and from high up'
+# the smoke along the ground: one cloud, not a star, and nothing of it from high up
+$half = [math]::Tan([math]::PI / $P::Spokes)
+Check (0.2 * (1 - $P::GroundMixing) * 1.6 -gt $half) 'the jets along the ground widen as fast as they part'
+$last = 1.01
+foreach ($h in 0, 20, 60, 150, 250) { $r = $P::GroundRadius(1.2, $h); $d = $P::GroundDensity($P::GroundSpeed(2500, $r), $true); Check ($d -le $last) "less smoke along the ground from $h m ($d)"; $last = $d }
+Check ($last -lt 0.05) "next to none from 250 m ($last)"
+Check ($P::GroundDensity($P::GroundSpeed(0, 1), $true) -eq 0) 'all in the trench, none on the ground'
+$shown = 0.0; $most = 0.0
+for ($t = 0; $t -lt 300; $t++) { $next = $P::GroundEase($shown, $(if ($t -lt 150) { 1 } else { 0.1 }), 0.02); $most = [math]::Max($most, [math]::Abs($next - $shown)); if ($t -eq 149) { Check ($next -gt 0.98) 'the cloud comes in full' }; $shown = $next }
+Check ($most -lt 0.03 -and $shown -lt $P::GroundTrace) "it comes and goes without a jump ($most, $shown)"
 $side = 0.0; $up = 0.0; $k = 0.0; $moved = 0.0; $before = $null
 for ($t = 0.0; $t -lt 60; $t += 0.1) {
     $P::Sway($t, 1, [ref]$side, [ref]$up, [ref]$k)

@@ -6,7 +6,7 @@ namespace RaymarchedPlumeTrails
     // Owns the capsule payload, its 8-by-8 bounding hierarchy and its GPU buffers.
     internal sealed class TrailGpuGeometry : IDisposable
     {
-        // a segment is 5 float4: (a.xyz, ra), (b.xyz, rb), (fade a, fade b, density, firmness), (heat a, heat b, thin a, thin b), (soot a, soot b, -, -); TR_SEG_STRIDE in the shader
+        // a segment is 5 float4: (a.xyz, ra), (b.xyz, rb), (fade a, fade b, density, firmness), (heat a, heat b, thin a, thin b), (soot a, soot b, speed a, speed b); TR_SEG_STRIDE in the shader
         private const int VectorsPerSegment = 5;
         private const int FanOut = 8;
         private const float BoundInflate = CapsuleTrail.Inflate + 0.05f;

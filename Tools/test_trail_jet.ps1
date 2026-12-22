@@ -25,6 +25,7 @@ foreach ($case in @(@(0.6, 2500, 0), @(0.6, 2500, 12), @(1.8, 2600, 30), @(0.2, 
         $r = $j.startRadius + $j.Growth($age)
         $want = $j.speed * [math]::Pow($j.nozzleRadius / $r, 2)
         Check ([math]::Abs($v - $want) / $want -lt 0.01) "$name speed $v, momentum law says $want"
+        Check ([math]::Abs($j.SpeedAt($age) - $want) / $want -lt 0.01) "$name SpeedAt is the speed of Travel"
     }
     $half = 0.5 * $j.MaxTravel
     Check ([math]::Abs($j.Travel($j.AgeAt($half)) - $half) -lt 0.05) "$name AgeAt is the inverse of Travel"

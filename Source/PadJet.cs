@@ -30,15 +30,62 @@ namespace RaymarchedPlumeTrails
             return (float)Math.Sqrt(thrustKN * 1000.0 * Kept / (exits * HotDensity * Math.PI * exitRadius * exitRadius));
         }
 
-        // What the smoke of an opening does: the liquid engines leave steam (thinner, gone sooner), the solid motors thick smoke. Set by eye.
+        // What the smoke of an opening does: the liquid engines leave steam (as thick at the opening, but it evaporates on its way), the solid motors smoke. Set by eye.
         // It ends when the rocket is high enough that hardly any of its exhaust reaches the trench.
         public static float Density(float exitSpeed, float share, bool solid) { return (solid ? 1f : 0.6f) * Math.Min(exitSpeed / 40f, 1f) * Math.Min(share / 0.1f, 1f); }
-        public static float Life(bool solid) { return solid ? 100f : 50f; }                                  // seconds
+        public static float Life(bool solid) { return solid ? 100f : 18f; }                                  // seconds
+        public static float Evaporation(bool solid) { return solid ? 0f : 4f; }                             // seconds until a third of the steam is left; 0 = never
+        public static float Thin(float evaporation, float age) { return evaporation > 0f ? (float)Math.Exp(-age / evaporation) : 1f; }
         public static float Lift(bool solid) { return solid ? 1.6f : 2.4f; }                                 // m/s: hot and wet, it rises faster than the trail
         public static float Interval(int exits) { return 0.1f * Math.Max(exits, 2); }                       // seconds between two nodes of one opening
         public static float Expansion(float stopRadius) { return 1.1f * stopRadius / 45f; }                 // of the trail's own final width (CapsuleTrail.JetRadius)
+
+        // THE FIRE in front of an opening: the share of hot exhaust left where the jet has widened to 'radius' (it falls like 1 / radius in a round jet), nothing below
+        // FireEnd, and never longer than FireTime (a weak jet stops before it is that wide). Less comes out as the rocket climbs; the steam puts most of it out.
+        public const float FireEnd = 0.3f, FireTime = 5f;
+        public static float Fire(float exitSpeed, float share, bool solid) { return (solid ? 1f : 0.55f) * Math.Min(exitSpeed / 40f, 1f) * share; }
+        public static float Heat(float fire, float exitRadius, float radius, float age)
+        {
+            return fire * Math.Max(0f, (exitRadius / Math.Max(radius, exitRadius) - FireEnd) / (1f - FireEnd)) * Math.Max(0f, 1f - age / FireTime);
+        }
         public const float LampPower = 3f;
         public static float LampRange(float exitRadius) { return 12f * exitRadius; }
+
+        // THE GROUND: the exhaust that misses the trench (all of it, where there is none) hits the ground and runs out along it to all sides. Drawn as jets side by side
+        // that widen as fast as they part (GroundMixing), so they are one low cloud and not a star of stripes.
+        public const int Spokes = 6;
+        public const float GroundInterval = 0.8f;    // seconds between two nodes of one jet: they are wide and overlap, more of them only cost time
+        public const float GroundKept = 0.5f;        // the share of the momentum left after the turn on flat ground. Set by eye
+        public const float GroundMixing = -1f;       // TrailJet.mixingLoss: 0.4 m of radius per metre of way; drawn 1.6 times as wide (CapsuleTrail.Inflate) 6 jets overlap
+        public const float LeastGround = 0.2f;       // density: thinner than this it is hardly seen, but costs the most (no ray ends in it)
+        // eased in and out (0.7 s): the cloud is wide where it starts, at once it would jump into the picture; below a trace nothing is laid
+        public static float GroundEase(float shown, float density, float seconds) { return shown + ((density < LeastGround ? 0f : density) - shown) * (1f - (float)Math.Exp(-seconds / 0.7f)); }
+        public const float GroundTrace = 0.02f;
+        public static float GroundLift(bool solid) { return 0.4f * Lift(solid); }                           // it spreads low before it rises
+        public static float GroundRadius(float nozzleRadius, float height) { return 0.8f * JetRadius(nozzleRadius, height); }
+        public static float GroundSpeed(float thrustKN, float radius) { return (float)Math.Sqrt(Math.Max(thrustKN, 0f) * 1000.0 * GroundKept / (Spokes * HotDensity * Math.PI * radius * radius)); }
+        public static float GroundDensity(float speed, bool solid) { float s = Math.Min(speed / 60f, 1f); return (solid ? 1f : 0.6f) * s * s; }      // hardly any from high up
+
+        // how far the point x, z misses a hole of halfX by halfZ: 0 along the middle line of a long hole, the distance from the centre of a square one
+        public static float Miss(float x, float z, float halfX, float halfZ)
+        {
+            float half = Math.Min(halfX, halfZ);
+            float a = Math.Max(0f, Math.Abs(x) - halfX + half), b = Math.Max(0f, Math.Abs(z) - halfZ + half);
+            return (float)Math.Sqrt(a * a + b * b);
+        }
+
+        // OLD SMOKE NEEDS FEWER NODES: every time its age doubles, every second node goes. Which ones is fixed by their number (order) in the chain, and a node slides
+        // to the middle between its neighbours before it goes, so nothing jumps. (Chosen by distance, one node less changed the choice of all after it: whole
+        // lumps of smoke vanished and came back.) Its neighbours are the nodes order - Stride and order + Stride: they stay twice as long.
+        public static int Stride(int order) { return order == 0 ? 1 << 20 : order & -order; }              // 1, 2, 1, 4, 1, 2, 1, 8 ...; the first node stays
+        public static float GoneAge(int order, float every) { return 5f * every * Stride(order); }
+        public static float Slide(int order, float every, float age)                                        // 0 = in its own place, 1 = between its neighbours
+        {
+            float x = Math.Max(0f, Math.Min(1f, (age / GoneAge(order, every) - 0.6f) / 0.4f));
+            return x * x * (3f - 2f * x);
+        }
+
+        public const float FlowPeriod = 0.8f;        // s: how long a pattern of lobes is carried by the jet before a new one takes over (TrailCapsules.shader, FlowingLobes)
 
         // The jet out of an opening sways and pulses. Without it all smoke of a pad that stands still would run along one line: a smooth cone.
         // Swing to the side and up (as tangents), and the speed as a factor.
