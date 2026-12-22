@@ -15,7 +15,6 @@ namespace RaymarchedPlumeTrails
     internal static class FlameDump
     {
         public static string Status = "";
-        private const int Bins = 16, MaxVertices = 60000;
 
         public static void Run()
         {

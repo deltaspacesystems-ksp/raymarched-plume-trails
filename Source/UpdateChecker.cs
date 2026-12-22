@@ -224,6 +224,7 @@ try {
   $prefix = 'GameData/RaymarchedPlumeTrails/'
   $tmp = Join-Path ([IO.Path]::GetTempPath()) ('rpt_update_' + [guid]::NewGuid())
   New-Item -ItemType Directory -Path $tmp | Out-Null
+  $tmp = [IO.Path]::GetFullPath($tmp)   # TEMP can be a short path (JOHNSM~1); $dest below never is
   $za = [IO.Compression.ZipFile]::OpenRead($Zip)
   $n = 0
   foreach ($e in $za.Entries) {

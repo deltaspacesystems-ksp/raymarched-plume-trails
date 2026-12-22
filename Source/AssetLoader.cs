@@ -310,8 +310,8 @@ namespace RaymarchedPlumeTrails
         private const int WorleyCells = 3, WorleyOctaves = 8;        // like KSA: big base puffs (~1 radius) with 8 octaves of smaller puffs on them; 3 octaves showed plates and terraces at a sharp edge
         private static void BakeWorleyTexture(ComputeShader compute)
         {
+            if (!compute.HasKernel("BakeWorley") || !compute.HasKernel("NormalizeWorley")) { Debug.LogError("[PlumeTrails] NO SMOKE: the shader bundle is from another version of the mod (no BakeWorley code). " + Reinstall); return; }
             int kb = compute.FindKernel("BakeWorley"), kn = compute.FindKernel("NormalizeWorley");
-            if (kb < 0 || kn < 0) { Debug.LogError("[PlumeTrails] NO SMOKE: the shader bundle is from another version of the mod (no BakeWorley code). " + Reinstall); return; }
             RenderTexture wt = new RenderTexture(NoiseResolution, NoiseResolution, 0, RenderTextureFormat.RHalf)
             {
                 dimension = UnityEngine.Rendering.TextureDimension.Tex3D,

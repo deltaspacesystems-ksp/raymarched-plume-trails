@@ -101,17 +101,18 @@ namespace RaymarchedPlumeTrails
         private float proxScale = 1f, proxWanted = 1f, proxSince;
         private float ProximityScale(Camera cam)
         {
+            const float far = 70f;
             Vector3 eye = cam.transform.position;
-            float best = float.MaxValue;
+            float best = far;
             for (int i = 0; i < SmokeRenderRegistry.Active.Count; i++)
             {
                 Renderer r = SmokeRenderRegistry.Active[i];
                 if (r == null) continue;
                 float d;
-                if (CapsuleTrail.Instance == null || !CapsuleTrail.Instance.TryDistance(r, eye, out d)) d = Mathf.Sqrt(r.bounds.SqrDistance(eye));
+                if (CapsuleTrail.Instance == null || !CapsuleTrail.Instance.TryDistance(r, eye, best, out d)) d = Mathf.Sqrt(r.bounds.SqrDistance(eye));
                 if (d < best) best = d;
             }
-            float want = best < 10f ? 0.60f : best < 25f ? 0.70f : best < 70f ? 0.85f : 1f;
+            float want = best < 10f ? 0.60f : best < 25f ? 0.70f : best < far ? 0.85f : 1f;
             if (Mathf.Abs(want - proxWanted) > 0.01f) { proxWanted = want; proxSince = Time.unscaledTime; }
             if (Mathf.Abs(proxWanted - proxScale) > 0.01f && Time.unscaledTime - proxSince > (proxWanted < proxScale ? 0.25f : 1.5f)) proxScale = proxWanted;
             return proxScale;

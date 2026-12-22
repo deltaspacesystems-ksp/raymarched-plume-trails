@@ -238,6 +238,7 @@ namespace RaymarchedPlumeTrails
             Tog("NewTrailRoot", "Smoke grows out of the flame", "The exhaust leaves along the nozzle and curls into the path of a turning rocket.");
             Slider("NewTrailRootWidth", "Width at the nozzle", "1 = as before; lower = the smoke does not swell over the bell of the nozzle.", 0.2f, 1.2f);
             Slider("NewTrailGlow", "Glow of the hot exhaust", "How brightly the flame lights the smoke next to the nozzle.", 0f, 6f);
+            Tog("PadSmoke", "Smoke from the launch pad", "All engines: smoke or steam comes out of the flame trench of the pad.");
             Tog("HideStockSmoke", "Hide the engines' own smoke", "Stock, SmokeScreen and Waterfall smoke is not drawn on any engine, also on those that leave no trail of ours.");
             Tog("WaterfallFireball", "Keep Waterfall's orange fireball", "The long orange cloud behind solid boosters, part of Waterfall's flame. Off: it is not drawn.", true);
             Slider("NewTrailEngineLight", "Light of the flame on the smoke", "How strongly the flame lights the smoke around it.", 0f, 5f);
@@ -402,7 +403,7 @@ namespace RaymarchedPlumeTrails
             Slider("AltitudeMistCeiling", "Mist up to altitude", "No mist above this. Above the atmosphere it is the bloom in vacuum.", 10f, 1000f, " km", true);
             Tog("AltitudeMistWallManual", "Set the mist wall by hand", "Off: how hollow the mist is follows the engine, its cluster, the pressure, the altitude and the air.");
             if (SmokeTuning.AltitudeMistWallManual)
-                Slider("AltitudeMistWall", "Mist wall thickness", "1 = filled. Lower: hollow inside, with a wall this share of the radius.", 0.08f, 1f, "", true);
+                Slider("AltitudeMistWall", "Mist wall thickness", "1 = evenly filled. Lower: thinner inside, with a denser and thinner skin.", 0.08f, 1f, "", true);
 
             Sec(Effects, "Heat haze");
             Tog("HeatHaze", "Heat haze over the nozzle", "The air behind the nozzle shimmers (refraction).");

@@ -79,7 +79,7 @@ namespace RaymarchedPlumeTrails
         public static float AltitudeMistFrom = 0f;         // km above sea level
         public static float AltitudeMistCeiling = 150f;    // km: no mist above this; above the atmosphere it is the vacuum bloom
         public static bool AltitudeMistWallManual = false; // off: the wall comes from the engine and the place (AltitudeMist.Character)
-        public static float AltitudeMistWall = 1f;         // by hand: 1 = filled; less = hollow inside, the number is the wall as a share of the radius
+        public static float AltitudeMistWall = 1f;         // by hand: 1 = filled; less = thinner inside and a denser, thinner skin
         // Heat haze over the nozzle: screen-space refraction of what is behind the hot exhaust.
         public static bool HeatHaze = true;
         public static float HeatHazeStrength = 0.3f;     // overall, also scaled by throttle and air density
@@ -267,6 +267,7 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailTailDensity = 0.12f;    // how dense that smoke is at burnout, as a share of the burning trail (it fades to nothing)
         public static float NewTrailRootWidth = 0.6f;       // the width of the root at the nozzle, as a share of the nozzle radius (1 = the old, wider root that could swell out over the bell)
         public static bool NewTrailRoot = true;            // the new trail grows out of the flame (a tapering root from inside the flame) instead of starting as a round cap below it
+        public static bool PadSmoke = true;                 // smoke (solid motors) or steam (liquid engines) out of the flame trench of a launch pad
         public static bool HideStockSmoke = true;           // with the new trail on: the engines' own smoke is not drawn (stock, SmokeScreen, Waterfall)
         public static bool WaterfallFireball = false;       // off: with the above on, the orange fireball effect of Waterfall boosters is not drawn either
         public static float NewTrailMaxRadius = 300f;       // the radius old smoke grows to over two minutes (m); the jet itself stops at CapsuleTrail.JetRadius

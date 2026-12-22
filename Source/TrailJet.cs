@@ -13,14 +13,22 @@ namespace RaymarchedPlumeTrails
         public const float Entrainment = 0.2f;
         public const float StillSpeed = 3f;          // m/s: slower than this the jet is lost in the turbulence of the air and pushes no more
 
-        public float nozzleRadius, speed, startRadius, stopRadius;
+        public float nozzleRadius, speed, startRadius, stopRadius, mixingLoss;
+        private float EntrainmentRate { get { return Entrainment * (1f - mixingLoss); } }
 
         public static TrailJet Make(float nozzleRadius, float releaseSpeed, float startDistance)
         {
-            TrailJet j;
+            return Make(nozzleRadius, releaseSpeed, startDistance, 1f);
+        }
+
+        public static TrailJet Make(float nozzleRadius, float releaseSpeed, float startDistance, float relativeAirDensity)
+        {
+            TrailJet j = default(TrailJet);
             j.nozzleRadius = Math.Max(nozzleRadius, 0.05f);
             j.speed = Math.Max(releaseSpeed, 0f);
-            j.startRadius = j.nozzleRadius + Entrainment * Math.Max(startDistance, 0f);
+            // Thin air entrains less mass. Keep a minimum mixing rate for the visual trail.
+            j.mixingLoss = 0.35f * (1f - (float)Math.Sqrt(Math.Max(0f, Math.Min(relativeAirDensity, 1f))));
+            j.startRadius = j.nozzleRadius + j.EntrainmentRate * Math.Max(startDistance, 0f);
             j.stopRadius = Math.Max(j.nozzleRadius * (float)Math.Sqrt(j.speed / StillSpeed), j.startRadius);
             return j;
         }
@@ -30,22 +38,26 @@ namespace RaymarchedPlumeTrails
         {
             if (age <= 0f || speed <= 0f) return 0f;
             double r0 = nozzleRadius, rs = startRadius;
-            double r = Math.Pow(rs * rs * rs + 3.0 * Entrainment * speed * r0 * r0 * age, 1.0 / 3.0);
-            return (float)(Math.Min(r, stopRadius) - rs);
+            double volume = rs * rs * rs + 3.0 * EntrainmentRate * speed * r0 * r0 * age;
+            double limit = stopRadius;
+            // A margin around the transition keeps the original rounding near the cap.
+            if (volume >= limit * limit * limit * 1.000000001) return stopRadius - startRadius;
+            double radius = Math.Pow(volume, 1.0 / 3.0);
+            return (float)(Math.Min(radius, limit) - rs);
         }
 
         // how far the smoke has moved along the jet beyond the start point
-        public float Travel(float age) { return Growth(age) / Entrainment; }
+        public float Travel(float age) { return Growth(age) / EntrainmentRate; }
 
-        public float MaxTravel { get { return (stopRadius - startRadius) / Entrainment; } }
+        public float MaxTravel { get { return (stopRadius - startRadius) / EntrainmentRate; } }
 
         // the age at which the smoke has travelled 'distance' beyond the start point (infinite if it never gets that far)
         public float AgeAt(float distance)
         {
             if (distance <= 0f) return 0f;
             if (speed <= 0f || distance > MaxTravel) return float.PositiveInfinity;
-            double r0 = nozzleRadius, rs = startRadius, r = rs + Entrainment * distance;
-            return (float)((r * r * r - rs * rs * rs) / (3.0 * Entrainment * speed * r0 * r0));
+            double r0 = nozzleRadius, rs = startRadius, r = rs + EntrainmentRate * distance;
+            return (float)((r * r * r - rs * rs * rs) / (3.0 * EntrainmentRate * speed * r0 * r0));
         }
 
         // THE HANDOFF of nozzles standing 'spacing' apart to their common column, the LATER of two moments: a strand (born smokeRadius wide) has widened to 0.6 of the
@@ -55,7 +67,7 @@ namespace RaymarchedPlumeTrails
         public float HandoffAge(float spacing, float smokeRadius)
         {
             spacing = Math.Max(spacing, 0f);
-            float widened = AgeAt(Math.Max(HandoffWidth * spacing - smokeRadius, 0f) / Entrainment);
+            float widened = AgeAt(Math.Max(HandoffWidth * spacing - smokeRadius, 0f) / EntrainmentRate);
             float travelled = AgeAt(HandoffSpacings * spacing);
             float age = 0f;
             if (!float.IsPositiveInfinity(widened)) age = widened;

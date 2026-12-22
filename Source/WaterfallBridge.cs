@@ -145,6 +145,7 @@ namespace RaymarchedPlumeTrails
                 }
             }
             catch (Exception) { }
+            if (lookCache.Count > 200) lookCache.Clear();      // modules of vessels long gone
             lookCache[module] = new KeyValuePair<float, FlameLook>(Time.time, look);
             return look;
         }

@@ -32,7 +32,7 @@ namespace RaymarchedPlumeTrails
                 Collider c = hits[i].collider;
                 if (c == null || c.GetComponentInParent<Part>() != null) continue;
                 float d = hits[i].distance;
-                if (d > 0.5f && (bi < 0 || d < dist)) { dist = d; bi = i; }
+                if (d > 0f && (bi < 0 || d < dist)) { dist = d; bi = i; }
             }
             if (bi >= 0) normal = hits[bi].normal;
             return bi >= 0;

@@ -12,8 +12,9 @@ namespace RaymarchedPlumeTrails
         {
             public readonly List<EngineSample> members = new List<EngineSample>();
             public int key;
-            public Vector3 position, direction;
-            public float nozzleRadius, jetSpeed, jetStart, jetStop, push;     // the common jet: the average of the members' (the column flies where they flew)
+            public Vector3d positionOffset;
+            public Vector3 direction;
+            public float nozzleRadius, jetSpeed, jetStart, jetStop, mixingLoss, push;     // the common jet: the average of the members' (the column flies where they flew)
             public float density, volume, expandedVolume, persistence;
             public Vector3 nozzleCentre;                 // of the members' nozzles
             public float handoff, memberEnd, enclose;    // s, s, m (see TrailJet and CapsuleTrail.TrailMotion)
@@ -23,9 +24,10 @@ namespace RaymarchedPlumeTrails
             {
                 members.Clear();
                 key = 0;
-                position = direction = nozzleCentre = Vector3.zero;
+                positionOffset = Vector3d.zero;
+                direction = nozzleCentre = Vector3.zero;
                 handoff = memberEnd = enclose = 0f;
-                nozzleRadius = jetSpeed = jetStart = jetStop = push = 0f;
+                nozzleRadius = jetSpeed = jetStart = jetStop = mixingLoss = push = 0f;
                 density = volume = expandedVolume = persistence = 0f;
                 kind = PlumeKind.None;
             }
@@ -39,7 +41,7 @@ namespace RaymarchedPlumeTrails
         private Dictionary<int, Group> currentByNozzle = new Dictionary<int, Group>();
         private readonly HashSet<int> retainedKeys = new HashSet<int>();
 
-        public void Update(List<EngineSample> samples, CapsuleTrail trail, ref int nextKey)
+        public void Update(List<EngineSample> samples, CapsuleTrail trail, float relativeAir, ref int nextKey)
         {
             // The previous dictionary still owns its group objects until the new
             // partition has been matched. Only return retired objects afterwards.
@@ -100,7 +102,7 @@ namespace RaymarchedPlumeTrails
 
                 foreach (EngineSample nozzle in group.members)
                     currentByNozzle.Add(nozzle.nozzleId, group);
-                ResolveHandoff(group);
+                ResolveHandoff(group, relativeAir);
             }
 
             // Visit each old group once, using its first member as the owner.
@@ -128,7 +130,7 @@ namespace RaymarchedPlumeTrails
         }
 
         // when the strands become one column: the latest of the members, each against its nearest neighbour
-        private static void ResolveHandoff(Group group)
+        private static void ResolveHandoff(Group group, float relativeAir)
         {
             group.nozzleCentre = Vector3.zero;
             foreach (EngineSample member in group.members) group.nozzleCentre += member.position;
@@ -140,7 +142,7 @@ namespace RaymarchedPlumeTrails
                 foreach (EngineSample other in group.members)
                     if (other.nozzleId != member.nozzleId) nearest = Mathf.Min(nearest, (other.position - member.position).sqrMagnitude);
                 float radius = Mathf.Clamp(member.nozzleDiameter * 0.5f, 0.2f, 8f);
-                TrailJet jet = TrailJet.Make(radius, member.isp > 1f ? member.isp * 9.80665f : 2500f, 0f);
+                TrailJet jet = TrailJet.Make(radius, member.isp > 1f ? member.isp * 9.80665f : 2500f, 0f, relativeAir);
                 group.handoff = Mathf.Max(group.handoff, jet.HandoffAge(Mathf.Sqrt(nearest), 1.65f * radius));
             }
             group.memberEnd = TrailJet.MemberEndAge(group.handoff);
@@ -178,12 +180,14 @@ namespace RaymarchedPlumeTrails
             if (!previousByNozzle.TryGetValue(nozzleId, out group)) return false;
             float volume = radius * radius * radius;
             group.volume += volume;
-            group.position += position * volume;
+            // Accumulate short offsets so the common column stays stable across origin shifts.
+            group.positionOffset += ((Vector3d)position - (Vector3d)group.nozzleCentre) * volume;
             group.direction += motion.direction * volume;
             group.nozzleRadius += motion.jet.nozzleRadius * volume;
             group.jetSpeed += motion.jet.speed * volume;
             group.jetStart += motion.jet.startRadius * volume;
             group.jetStop += motion.jet.stopRadius * volume;
+            group.mixingLoss += motion.jet.mixingLoss * volume;
             group.push += motion.push * volume;
             motion.window = group.memberEnd;
             // how far from the middle this strand reaches when the column takes over: the column is at least that wide
@@ -211,16 +215,18 @@ namespace RaymarchedPlumeTrails
                 float expansionScale = Mathf.Min(1f, Mathf.Pow(group.expandedVolume, 1f / 3f)) /
                     Mathf.Max(SmokeTuning.TrailSpread(group.kind), 0.01f);
                 float invVolume = 1f / group.volume;
-                CapsuleTrail.TrailMotion motion;
+                CapsuleTrail.TrailMotion motion = default(CapsuleTrail.TrailMotion);
                 motion.direction = group.direction.normalized;
                 motion.jet.nozzleRadius = group.nozzleRadius * invVolume;
                 motion.jet.speed = group.jetSpeed * invVolume;
                 motion.jet.startRadius = group.jetStart * invVolume;
                 motion.jet.stopRadius = group.jetStop * invVolume;
+                motion.jet.mixingLoss = group.mixingLoss * invVolume;
                 motion.push = group.push * invVolume;
                 motion.window = group.handoff;
                 motion.enclose = group.enclose;
-                trail.Push(group.key, body, group.position * invVolume, radius, group.density * invVolume,
+                Vector3 position = (Vector3)((Vector3d)group.nozzleCentre + group.positionOffset * invVolume);
+                trail.Push(group.key, body, position, radius, group.density * invVolume,
                     false, radius, motion, group.kind, CapsuleTrail.TrailPhase.Group, expansionScale);
             }
         }

@@ -6,6 +6,8 @@ namespace RaymarchedPlumeTrails
     public struct EngineSample
     {
         public Vector3 position;
+        internal Transform nozzleTransform;
+        internal Part part;
         public int nozzleId;
         public Vector3 forward;
         public float throttle;
@@ -90,12 +92,13 @@ namespace RaymarchedPlumeTrails
             size = sz / w; density = de / w; steam = st / w; water = wa / w; dilution = di / w;
         }
 
-        // The engines of a vessel, collected once and rebuilt only when its part count changes. The per-tick
+        // The engines of a vessel, collected once and rebuilt only when its part count or a fuel changes. The per-tick
         // gathering used to call FindModulesImplementing on every part (a new List each time, dozens of parts, twice
         // per tick), which is steady garbage and wasted time on a big rocket.
         private sealed class VesselEngines
         {
-            public int partCount = -1;
+            public int partCount = -1, revision;
+            public readonly List<Propellant> fuels = new List<Propellant>();      // the first propellant of each engine as it was read: a fuel switch puts new objects there
             public readonly List<Part> parts = new List<Part>();
             public readonly float[] maxByKind = new float[8];
             public readonly List<ModuleEngines> engines = new List<ModuleEngines>();
@@ -119,8 +122,11 @@ namespace RaymarchedPlumeTrails
                 c = new VesselEngines();
                 engineCaches.Add(vessel, c);
             }
-            if (c.partCount != vessel.Parts.Count)
+            bool changed = c.partCount != vessel.Parts.Count;
+            for (int i = 0; !changed && i < c.engines.Count; i++) changed = FirstFuel(c.engines[i]) != c.fuels[i];
+            if (changed)
             {
+                c.revision++; c.fuels.Clear();
                 c.partCount = vessel.Parts.Count;
                 c.parts.Clear(); c.engines.Clear(); c.profiles.Clear(); c.fx.Clear(); c.switches.Clear();
                 foreach (Part part in vessel.Parts)
@@ -130,6 +136,7 @@ namespace RaymarchedPlumeTrails
                     {
                         c.parts.Add(part);
                         c.engines.Add(found[i]);
+                        c.fuels.Add(FirstFuel(found[i]));
                         c.profiles.Add(EnginePlumeProfiles.For(part, found[i]));
                         c.fx.Add(WaterfallBridge.FindModule(part, found[i]));
                         c.switches.Add(part.FindModuleImplementing<ModuleRaymarchedPlumeTrails>());
@@ -138,6 +145,11 @@ namespace RaymarchedPlumeTrails
             }
             return c;
         }
+
+        private static Propellant FirstFuel(ModuleEngines e) { return e.propellants != null && e.propellants.Count > 0 ? e.propellants[0] : null; }
+
+        // goes up when the engines of the vessel have to be grouped anew: parts came or went, or an engine burns something else
+        public static int Revision(Vessel vessel) { return EnginesOf(vessel).revision; }
 
         // Visits the engines of a vessel (the cached list; nothing is allocated per call).
         public static void EnumerateEngines(Vessel vessel, System.Action<Part, ModuleEngines, EnginePlumeProfile, PartModule> visit)
@@ -175,15 +187,22 @@ namespace RaymarchedPlumeTrails
             return EnginesOf(vessel).engines.Count > 0;
         }
 
-        public static float GetVesselMaxEngineThrust(Vessel vessel)
+        // verniers below a fraction of the strongest engine are ignored - of the strongest engine of the SAME KIND: side boosters are small next to a liquid core,
+        // and compared with it they were dropped as verniers, so a rocket with strong liquid engines and solid boosters left no trail from the boosters.
+        // The samples and the groups must drop the same engines: a sample without a group is never drawn.
+        private static void FindStrongest(VesselEngines c)
         {
-            VesselEngines c = EnginesOf(vessel);
-            float maxThrust = 0f;
+            System.Array.Clear(c.maxByKind, 0, c.maxByKind.Length);
             for (int i = 0; i < c.engines.Count; i++)
             {
-                if (c.engines[i].maxThrust > maxThrust) maxThrust = c.engines[i].maxThrust;
+                int k = (int)c.profiles[i].kind;
+                if (c.engines[i].maxThrust > c.maxByKind[k]) c.maxByKind[k] = c.engines[i].maxThrust;
             }
-            return maxThrust;
+        }
+
+        private static bool IsVernier(VesselEngines c, int i)
+        {
+            return c.engines[i].maxThrust < c.maxByKind[(int)c.profiles[i].kind] * RelativeThrustThreshold;
         }
 
         public static List<EngineSample> GatherEngineSamples(Vessel vessel, bool forceAllEngines = false, List<EngineSample> reuse = null)
@@ -191,15 +210,7 @@ namespace RaymarchedPlumeTrails
             List<EngineSample> samples = reuse ?? new List<EngineSample>();
             samples.Clear();
             VesselEngines c = EnginesOf(vessel);
-            // verniers below a fraction of the strongest engine are ignored - of the strongest engine of the SAME KIND: side boosters are small next to a liquid core,
-            // and compared with it they were dropped as verniers, so a rocket with strong liquid engines and solid boosters left no trail from the boosters
-            float[] maxByKind = c.maxByKind;
-            System.Array.Clear(maxByKind, 0, maxByKind.Length);
-            for (int i = 0; i < c.engines.Count; i++)
-            {
-                int k = (int)c.profiles[i].kind;
-                if (k >= 0 && k < maxByKind.Length && c.engines[i].maxThrust > maxByKind[k]) maxByKind[k] = c.engines[i].maxThrust;
-            }
+            FindStrongest(c);
 
             if (c.fLen.Length != c.engines.Count)
             {
@@ -213,8 +224,7 @@ namespace RaymarchedPlumeTrails
                 if (engine.currentThrottle <= 0.001f) continue;
                 // a burnt-out motor that was staged away: its throttle still reads 1 (a solid motor has no throttle) but it delivers no thrust, so it emits nothing
                 if (engine.finalThrust <= 0.002f * Mathf.Max(engine.maxThrust, 0.001f)) continue;
-                int kindIdx = (int)c.profiles[ei].kind;
-                if (kindIdx >= 0 && kindIdx < maxByKind.Length && engine.maxThrust < maxByKind[kindIdx] * RelativeThrustThreshold) continue;
+                if (IsVernier(c, ei)) continue;
                 EnginePlumeProfile prof = c.profiles[ei];
                 if (!Emits(prof, forceAllEngines)) continue;
                 bool liquidLook = SmokeTuning.SrbOnly && SmokeTuning.LiquidPlumes && !prof.IsSolid;
@@ -242,6 +252,8 @@ namespace RaymarchedPlumeTrails
                     samples.Add(new EngineSample
                     {
                         position = t.position,
+                        nozzleTransform = t,
+                        part = part,
                         nozzleId = t.GetInstanceID(),
                         forward = t.forward,
                         throttle = engine.currentThrottle,
@@ -442,15 +454,15 @@ namespace RaymarchedPlumeTrails
         public static List<EnginePartInfo> GatherAllEngineParts(Vessel vessel, bool forceAllEngines = false)
         {
             List<EnginePartInfo> result = new List<EnginePartInfo>();
-            float minThrust = GetVesselMaxEngineThrust(vessel) * RelativeThrustThreshold;
             VesselEngines c = EnginesOf(vessel);
+            FindStrongest(c);
 
             Part lastPart = null;
             for (int ei = 0; ei < c.engines.Count; ei++)
             {
                 Part part = c.parts[ei];
                 if (part == lastPart) continue; // already added through an earlier engine module
-                if (!(c.engines[ei].maxThrust >= minThrust && Emits(c.profiles[ei], forceAllEngines))) continue;
+                if (IsVernier(c, ei) || !Emits(c.profiles[ei], forceAllEngines)) continue;
                 lastPart = part;
                 result.Add(new EnginePartInfo
                 {

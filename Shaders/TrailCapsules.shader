@@ -266,6 +266,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_local __ RPT_TRAIL_PHYSICAL RPT_TRAIL_PHYSICAL_SINGLE_BLOCK
             #include "UnityCG.cginc"
 
             sampler3D _RaymarchedPlumeTrailsNoise;
@@ -311,6 +312,20 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             static uint gNoiseEvaluations;
             float _TrDebug;                        // 1 = no bounding tests (to tell a culling bug from a shape bug)
             float4 _TrTint;                        // rgb = colour of the smoke, a = unused
+
+            // The common path specializes physical lighting and compiles out the debug views.
+            #if defined(RPT_TRAIL_PHYSICAL) || defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+            #define RPT_USE_PHYSICAL_LIGHT
+            #define TRAIL_PHYSICAL 1.0
+            #define _TrDebug 0.0
+            #define _TrCostView 0.0
+            #else
+            #define TRAIL_PHYSICAL _TrKsa.x
+            #endif
+
+            #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+            #define _TrBlockCount 1
+            #endif
 
             struct appdata { float4 vertex : POSITION; };
             struct v2f { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float4 scr : TEXCOORD1; };
@@ -382,6 +397,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             void LightBlocksInReach(float3 p, float3 sunDir, float sunReach, float3 skyDir, float skyReach,
                 out uint2 sunMask, out uint2 skyMask)
             {
+                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                // Light rays start at a contributing sample, already inside the only block.
+                sunMask = skyMask = uint2(1u, 0u);
+                #else
                 sunMask = uint2(0u, 0u);
                 skyMask = uint2(0u, 0u);
                 float reach = max(sunReach, skyReach);
@@ -403,6 +422,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     if (skyReach > 0.0 && (!directional || LightRayTouchesBlock(offset, skyDir, skyReach, r2)))
                         AddTrailBlock(skyMask, b);
                 }
+                #endif
             }
 
             // Polynomial smooth union rounds the seam where neighbouring trails meet.
@@ -458,9 +478,14 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     radius = sumW > 0.0 ? sumWr / sumW : radius; dmul = sumP > 0.0 ? sumW / sumP : 0.0;
                     return prof;
                 }
+                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                for (int b = 0; b < 1 && blockMask.x != 0u; b++)
+                {
+                #else
                 while (any(blockMask != 0u))
                 {
                     int b = PopBlock(blockMask);
+                #endif
                     float4 bs = _TrBlock[b];
                     float3 bd = p - bs.xyz;
                     if (dot(bd, bd) > bs.w * bs.w) { if (viewRay) gap = min(gap, sqrt(dot(bd, bd)) - bs.w); continue; }
@@ -481,6 +506,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float3 q = pa - ab * h;
                             float r = lerp(A.w, B.w, h) * _TrLook3.x;
                             float d2 = dot(q, q);
+                            float cone = 1.0;
                             float axisDistance = viewRay ? sqrt(d2) : 0.0;
                             if (viewRay)
                             {
@@ -493,7 +519,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             }
                             if (d2 >= r * r)
                             {
-                                bool mature = max(A.w, B.w) > 8.0;
+                                // the cone between two segments shows at the nozzle; it fades out as the smoke grows from 6 to 10 m (a hard limit was a step in the plume)
+                                bool mature = min(A.w, B.w) >= 10.0;
                                 if (!viewRay && mature) continue;
                                 float taperH = TaperProfileParam(pa, ab, l2, A.w, B.w);
                                 float3 taperQ = pa - ab * taperH;
@@ -510,6 +537,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                                     }
                                     continue;
                                 }
+                                cone = 1.0 - smoothstep(6.0, 10.0, lerp(A.w, B.w, taperH));
+                                if (cone <= 0.0) continue;
                                 h = taperH;
                                 q = taperQ;
                                 r = taperR;
@@ -523,7 +552,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             }
                             float nd = (viewRay ? axisDistance : sqrt(d2)) / r;
                             if (viewRay) gap = 0.0;
-                            float fade = lerp(M.x, M.y, h);
+                            float fade = lerp(M.x, M.y, h) * cone;
                             float pr = (1.0 - nd) * fade;
                             if (pr <= 0.0) continue;
                             float4 H = _TrSeg[s * TR_SEG_STRIDE + 3];
@@ -686,7 +715,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
 
                 // Keep exact block intersections and use their span to lay out
                 // narrower depth slices near the eye. The chunks refine each list.
+                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                uint2 rayCandidates = uint2(1u, 0u);
+                #else
                 uint2 rayCandidates = TrailRayCandidates(o, d, tScene, _TrBlockCount);
+                #endif
                 uint2 rayBlocks = uint2(0u, 0u);
                 float blockMin = tScene, blockMax = 0.0;
                 while (any(rayCandidates != 0u))
@@ -700,8 +733,12 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 }
 
                 float span = blockMax - blockMin;
+                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                const bool sliced = false;
+                #else
                 bool sliced = _TrDepthSlices > 0.5 && _TrDebug < 1.5 && span >= 256.0 &&
                     countbits(rayBlocks.x) + countbits(rayBlocks.y) >= 4u;
+                #endif
                 float4 sliceEnds = blockMin + span * float4(0.125, 0.375, 0.625, 1.0);
                 float4 sliceStarts = float4(blockMin, sliceEnds.xyz);
                 uint4 sliceLow = uint4(0u, 0u, 0u, 0u);
@@ -730,7 +767,35 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 }
                 tmax = min(tmax, tScene);
                 if (tmax <= tmin) discard;
+                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                // Project the capsules onto the plane perpendicular to the ray.
+                // A miss against every maximum radius can skip the entire march.
+                if (_TrSegCount <= 32 && tmin > 100.0)
+                {
+                    bool canHit = false;
+                    float rayScale = dot(d, d);
+                    [loop] for (int j = 0; j < _TrSegCount; j++)
+                    {
+                        float4 a = _TrSeg[j * TR_SEG_STRIDE], b = _TrSeg[j * TR_SEG_STRIDE + 1];
+                        float3 rel = a.xyz - o;
+                        float3 offset = cross(rel, d);
+                        float3 axis = cross(b.xyz - a.xyz, d);
+                        float h = saturate(-dot(offset, axis) / max(dot(axis, axis), 1e-12));
+                        float3 nearest = offset + h * axis;
+                        float pad = max(0.10, max(abs(rel.x), max(abs(rel.y), abs(rel.z))) * 2e-6);
+                        float radius = max(a.w, b.w) * _TrLook3.x + pad;
+                        if (dot(nearest, nearest) <= radius * radius * rayScale)
+                        {
+                            canHit = true;
+                            break;
+                        }
+                    }
+                    if (!canHit) discard;
+                }
+                #endif
+                #if !defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
                 sliced = sliced && (any(sliceLow != mask.x) || any(sliceHigh != mask.y));
+                #endif
                 float cosS = dot(d, sunL);
                 float directPh = 0.2 * HG(cosS, 0.8);
                 float indirectPh = 2.5 * HG(cosS, 0.2) + 0.7 * HG(cosS, -0.4);
@@ -839,13 +904,19 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         // toward the sun: a few samples over the length of the local radius
                         float dl = 0.0;
                         float Ls = max(rad * _TrLook4.z, 2.0);
-                        bool sampleSky = _TrKsa.x < 0.5 && _TrLook4.w > 0.0;
+                        bool sampleSky = TRAIL_PHYSICAL < 0.5 && _TrLook4.w > 0.0;
                         // Keep the sun march for the light-depth debug view at night.
                         bool sampleSun = day > 0.0 || _TrDebug > 3.5;
                         uint2 sunMask, skyMask;
                         LightBlocksInReach(p, sunL, sampleSun ? Ls : 0.0,
                             upL, sampleSky ? Ls * 0.4 : 0.0, sunMask, skyMask);
                         int sunSamples = clamp((int)(tt < 250.0 ? _TrQuality.y : _TrQuality.z), 1, 6);
+                        #if defined(RPT_USE_PHYSICAL_LIGHT)
+                        // Dither the light budget for distant, wide smoke. The view march still samples its full density profile.
+                        float matureLightLod = saturate(_TrLod) * smoothstep(850.0, 2600.0, tt) * smoothstep(50.0, 125.0, rad);
+                        float lightStepsToSave = max(0.0, min(float(sunSamples - 2), sunSamples >= 6 ? 2.0 : 1.0));
+                        sunSamples -= (int)ceil(lightStepsToSave * matureLightLod - ditherK);
+                        #endif
                         // a ray that is nearly opaque needs less of the light (its sample shows little): fewer steps, never under two
                         sunSamples = min(sunSamples, max(2, (int)ceil(float(sunSamples) * T * (2.0 - T))));
                         [branch] if (sampleSun && (any(sunMask != 0u) || _TrDebug > 1.5))
@@ -897,7 +968,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         litness *= lerp(1.0, lerp(0.6, 1.0, skyOcc), _TrLook4.w);
                         float3 shadowTint = lerp(_TrShadowC.rgb, _TrShadowC.rgb * amb / max(dot(amb, float3(0.33, 0.33, 0.33)), 0.05), 0.35);
                         float3 lit = lerp(shadowTint, _TrSunC.rgb, saturate(litness));
-                        if (_TrKsa.x > 0.5)
+                        if (TRAIL_PHYSICAL > 0.5)
                         {
                             // PHYSICAL LIGHT (the model of cloud renderers): the sun reaching this point through the smoke toward it, scattered toward the eye -
                             // a narrow forward lobe for the direct beam (exp) and a broad lobe for the light scattered many times (BeerMS: it goes deep, the
@@ -929,7 +1000,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         float3 lit = litCache; float dl = dlCache;
                         // THE SUN SHINING THROUGH: toward the sun the thin parts (edges, wisps) pass the beam on and glow, brighter than the sunlit surface (not clamped:
                         // it is a light, not an albedo); the beam keeps the colour of the sun (red at a low sun) and dies in the thick parts (exp(-depth))
-                        lit += sunCol * (exp(-dl * 1.6) * directPh * _TrLook5.x * day) * (1.0 - _TrKsa.x);      // (the physical light has its own direct lobe)
+                        lit += sunCol * (exp(-dl * 1.6) * directPh * _TrLook5.x * day) * (1.0 - TRAIL_PHYSICAL);      // (the physical light has its own direct lobe)
                         // the light of the engine's flame: falls off with the distance from it (the smoke next to the nozzle glows)
                         // THE LIGHT OF THE FLAMES (EngineLights; the scene itself is not lit by this mod): the smoke near a burning engine takes its colour,
                         // by day and by night. The intensity is the light at 10 m (LaunchSmokeController) and falls with the square of the distance; the
@@ -973,7 +1044,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 Lc = Lc / (1.0 + 0.12 * max(Lc - 1.0, 0.0));
                 // FILM CURVE (physical light): the light is linear and goes far above 1 on the sunlit side; written as it was, the whole plume clipped to flat white.
                 // The curve (the common ACES fit) keeps the highlights apart, the gamma brings the shadows back to what a screen shows. On the colour, not on the premultiplied one.
-                [branch] if (_TrKsa.x > 0.5 && _TrTone.x > 0.0)
+                [branch] if (TRAIL_PHYSICAL > 0.5 && _TrTone.x > 0.0)
                 {
                     float op = max(1.0 - T, 1e-4);
                     float3 c = Lc / op * _TrTone.x;
