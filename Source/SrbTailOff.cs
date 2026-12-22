@@ -19,6 +19,7 @@ namespace RaymarchedPlumeTrails
             public float jetRadius, exhaustSpeed;      // of the burning motor (see TrailJet)
             public float flameLength, flameWidth;      // the Waterfall flame while it still burned (0 without Waterfall)
             public Color glow;
+            public Vector3 bend;                       // where the wind had bent the jet to while it burned (direction, in the frame of the nozzle)
             public float lastFired;
             public float burnout = -1f;
         }
@@ -26,7 +27,7 @@ namespace RaymarchedPlumeTrails
         private static readonly Dictionary<int, SolidNozzle> solidNozzles = new Dictionary<int, SolidNozzle>();
         private static readonly List<int> solidNozzlesGone = new List<int>();
 
-        private void RememberSolidNozzle(EngineSample s, int key, float capRadius, float nozzleRadius, float startRadius, float density, Color glow)
+        private void RememberSolidNozzle(EngineSample s, int key, float capRadius, float nozzleRadius, float startRadius, float density, Color glow, Vector3 spawnOffset)
         {
             SolidNozzle n;
             if (!solidNozzles.TryGetValue(s.nozzleId, out n) || n.part == null)
@@ -48,6 +49,7 @@ namespace RaymarchedPlumeTrails
             n.jetRadius = s.nozzleDiameter * 0.5f; n.exhaustSpeed = s.isp > 1f ? s.isp * 9.80665f : 2500f;
             n.key = key; n.capRadius = capRadius; n.nozzleRadius = nozzleRadius; n.startRadius = startRadius; n.density = density; n.glow = glow;
             if (s.flameLength > 0.5f) { n.flameLength = s.flameLength; n.flameWidth = s.flameWidth; }
+            n.bend = n.transform.InverseTransformDirection(spawnOffset.normalized);
             n.lastFired = Time.time;
             n.burnout = -1f;
         }
@@ -61,7 +63,7 @@ namespace RaymarchedPlumeTrails
             foreach (KeyValuePair<int, SolidNozzle> pair in solidNozzles)
             {
                 SolidNozzle n = pair.Value;
-                if (n.part == null || n.engine == null || n.transform == null || seconds <= 0f) { solidNozzlesGone.Add(pair.Key); continue; }
+                if (n.part == null || n.engine == null || n.transform == null) { solidNozzlesGone.Add(pair.Key); continue; }
                 ModuleRaymarchedPlumeTrails onOff = n.part.FindModuleImplementing<ModuleRaymarchedPlumeTrails>();
                 if (onOff != null && !onOff.effects) { solidNozzlesGone.Add(pair.Key); continue; }
                 if (n.part.vessel != vessel || now - n.lastFired < 0.1f) continue;
@@ -73,7 +75,7 @@ namespace RaymarchedPlumeTrails
                     n.burnout = now;
                     Debug.Log(string.Format("[PlumeTrails] SRB burnout: tail-off smoke for {0:F0} s on {1}", seconds, vessel.vesselName));
                 }
-                float age = (now - n.burnout) / seconds;
+                float age = seconds > 0f ? (now - n.burnout) / seconds : 1f;
                 if (age >= 1f) { CapsuleTrail.Instance.EndChain(n.key, "tail-off over"); solidNozzlesGone.Add(pair.Key); continue; }
                 float fade = Mathf.Pow(1f - age, 1.5f);
 
@@ -88,20 +90,27 @@ namespace RaymarchedPlumeTrails
                 }
                 float standoff = Mathf.Max(length * SmokeTuning.WaterfallHandoff, MinJetLength);
                 float startRadius = width > 0.1f ? Mathf.Clamp(width * 0.3f, 0.4f, Mathf.Max(n.startRadius, 0.4f)) : n.startRadius * Mathf.Lerp(0.8f, 0.5f, age);
-                float surface = SurfaceProbe.Along(position, forward, standoff * 2f + 5f);
+                // released where the burning motor released it: from the axis instead, the smoke jumped sideways at burnout in a turn
+                Vector3 release = n.bend.sqrMagnitude > 0.5f ? n.transform.TransformDirection(n.bend) : forward;
+                float surface = SurfaceProbe.Along(position, release, standoff * 2f + 5f);
                 if (surface > 0f) standoff = Mathf.Min(standoff, surface * 0.5f);
-                Vector3 spawn = position + forward * standoff;
+                Vector3 spawn = position + release * standoff;
 
-                float density = n.density * SmokeTuning.NewTrailTailDensity * fade;
+                float relativeAir = RelativeAirDensity(vessel.mainBody, AmbientAt(spawn));
+                float density = n.density * EmissionForAtmosphere(vessel.mainBody.atmosphere, relativeAir) * SmokeTuning.NewTrailTailDensity * fade;
                 if (density < 0.005f) continue;
                 // the dying motor still pushes the smoke out, but far more weakly
-                CapsuleTrail.TrailMotion push = JetMotion(vessel.srf_velocity, forward, n.exhaustSpeed, n.jetRadius, standoff, SmokeTuning.NewTrailJetPush * 0.25f * (1f - age));
+                Vector3 airVelocity = AirVelocityAt(vessel, n.part, position);
+                CapsuleTrail.TrailMotion push = JetMotion(airVelocity, forward, n.exhaustSpeed, n.jetRadius,
+                    standoff, SmokeTuning.NewTrailJetPush * 0.25f * (1f - age), relativeAir);
+                push.direction = release;
                 CapsuleTrail trail = CapsuleTrail.Instance;
                 trail.Push(n.key, vessel.mainBody, spawn, n.capRadius, density, false, startRadius, push, PlumeKind.Solid,
                     CapsuleTrail.TrailPhase.Independent);
-                if (SmokeTuning.NewTrailRoot) JetCurve(vessel, forward, position, spawn, CapsuleTrail.HeadPoints, jetPts);
+                if (SmokeTuning.NewTrailRoot) JetCurve(airVelocity, forward, position, spawn, CapsuleTrail.HeadPoints, jetPts);
                 else { jetPts.Clear(); jetPts.Add(spawn); }
-                trail.TrySetHead(n.key, jetPts, Mathf.Min(n.nozzleRadius, startRadius), n.capRadius, density, n.glow * (0.25f * fade * (1f - age)), startRadius, true);
+                trail.TrySetHead(n.key, jetPts, Mathf.Min(n.nozzleRadius, startRadius), n.capRadius, density,
+                    n.glow * (0.25f * fade * (1f - age)), startRadius, true, n.transform);
             }
             for (int i = 0; i < solidNozzlesGone.Count; i++) solidNozzles.Remove(solidNozzlesGone[i]);
         }

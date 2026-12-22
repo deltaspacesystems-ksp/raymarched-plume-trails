@@ -13,11 +13,13 @@ namespace RaymarchedPlumeTrails
     {
         private class Entry
         {
-            public Vector3 pos; public Color color; public float range, intensity;
+            public Transform on; public Vector3 pos;      // pos in the frame of the nozzle, or of the world without one (the light where the jet hits the ground)
+            public Color color; public float range, intensity;
             public float shownIntensity, lampIntensity;
             public float lastReport;
             public float seed;
             public float born;
+            public bool attached;
         }
 
         private static readonly Dictionary<int, Entry> entries = new Dictionary<int, Entry>();
@@ -34,19 +36,19 @@ namespace RaymarchedPlumeTrails
             for (int i = 0; i < SmokeLamps; i++) { at[i] = colour[i] = Vector4.zero; lampScore[i] = 0f; }
             foreach (Entry e in entries.Values)
             {
-                if (e.lampIntensity <= 0.02f) continue;
+                if (e.lampIntensity <= 0.02f || (e.attached && e.on == null)) continue;
                 float score = e.lampIntensity * e.range;
                 int weakest = 0;
                 for (int i = 1; i < SmokeLamps; i++) if (lampScore[i] < lampScore[weakest]) weakest = i;
                 if (score <= lampScore[weakest]) continue;
                 lampScore[weakest] = score;
-                Vector3 p = (Vector3)(worldToBody * ((Vector3d)e.pos - bodyPosition) - anchor);
+                Vector3 p = (Vector3)(worldToBody * ((Vector3d)(e.on != null ? e.on.TransformPoint(e.pos) : e.pos) - bodyPosition) - anchor);
                 at[weakest] = new Vector4(p.x, p.y, p.z, e.range);
                 colour[weakest] = (Vector4)(e.color * (e.lampIntensity * gain));
             }
         }
 
-        public static void Report(int key, Vector3 pos, Color color, float range, float intensity)
+        public static void Report(int key, Transform on, Vector3 pos, Color color, float range, float intensity)
         {
             if (!ModSettings.Enabled) return;
             Entry e;
@@ -55,7 +57,8 @@ namespace RaymarchedPlumeTrails
                 e = new Entry { seed = Random.value * 50f, born = Time.time };
                 entries[key] = e;
             }
-            e.pos = pos; e.color = color; e.range = range; e.intensity = intensity;
+            e.on = on; e.attached = on != null;
+            e.pos = on != null ? on.InverseTransformPoint(pos) : pos; e.color = color; e.range = range; e.intensity = intensity;
             e.lastReport = Time.time;
         }
 

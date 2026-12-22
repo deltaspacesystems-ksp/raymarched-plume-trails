@@ -14,18 +14,22 @@ namespace RaymarchedPlumeTrails
         public float radius1;       // m, at the far end
         public float strength;      // 0..1
         public float time;          // Time.time of the last report
+        // the nozzle the numbers above were taken from, and where they are in its frame: the report is made before the physics step, the picture after it
+        public Transform on;
+        public Vector3 localOrigin, localDir;
     }
 
     public static class HeatHazeRegistry
     {
         private static readonly Dictionary<int, HazeSource> sources = new Dictionary<int, HazeSource>();
 
-        public static void Report(int id, Vector3 origin, Vector3 dir, float length, float radius0, float radius1, float strength)
+        public static void Report(int id, Transform on, Vector3 origin, Vector3 dir, float length, float radius0, float radius1, float strength)
         {
             sources[id] = new HazeSource
             {
                 origin = origin, dir = dir.normalized, length = length, radius0 = radius0, radius1 = radius1,
-                strength = strength, time = Time.time
+                strength = strength, time = Time.time,
+                on = on, localOrigin = on.InverseTransformPoint(origin), localDir = on.InverseTransformDirection(dir.normalized)
             };
         }
 
@@ -44,7 +48,10 @@ namespace RaymarchedPlumeTrails
                     stale.Add(kv.Key);
                     continue;
                 }
-                if (kv.Value.strength > 0.01f) into.Add(kv.Value);
+                if (kv.Value.strength <= 0.01f) continue;
+                HazeSource s = kv.Value;
+                if (s.on != null) { s.origin = s.on.TransformPoint(s.localOrigin); s.dir = s.on.TransformDirection(s.localDir); }
+                into.Add(s);
             }
             if (stale != null) foreach (int id in stale) sources.Remove(id);
             return into.Count;
@@ -101,6 +108,7 @@ namespace RaymarchedPlumeTrails
             }
             buffers.Clear();
             if (material != null) Destroy(material);
+            if (quad != null) Destroy(quad);
         }
 
         private static bool IsSceneCamera(Camera cam)

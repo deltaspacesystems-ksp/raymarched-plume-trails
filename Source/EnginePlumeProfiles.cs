@@ -300,11 +300,15 @@ namespace RaymarchedPlumeTrails
         {
             if (!loaded) Load();
             string key = part != null && part.partInfo != null ? part.partInfo.name : (part != null ? part.name : "?");
-            string cacheKey = key + "|" + (engine != null ? engine.engineID : "");
+            // with its propellants: a fuel switch (B9, RealFuels) gives two copies of one part different exhausts
+            var fuels = new List<string>();
+            if (engine != null && engine.propellants != null)
+                foreach (Propellant fuel in engine.propellants) if (fuel != null && !string.IsNullOrEmpty(fuel.name)) fuels.Add(fuel.name);
+            string cacheKey = key + "|" + (engine != null ? engine.engineID : "") + "|" + string.Join(",", fuels.ToArray());
             EnginePlumeProfile p;
             if (cache.TryGetValue(cacheKey, out p)) return p;
 
-            p = Classify(engine);
+            p = Classify(engine, fuels);
             string lk = key.ToLowerInvariant();
             if (lk.Contains("aerospike") || lk.Contains("linearspike") || lk.Contains("plug")) p.nozzle = NozzleType.Aerospike;
 
@@ -320,7 +324,7 @@ namespace RaymarchedPlumeTrails
         }
 
         // Automatic classification from the propellants.
-        private static EnginePlumeProfile Classify(ModuleEngines engine)
+        private static EnginePlumeProfile Classify(ModuleEngines engine, List<string> fuels)
         {
             EnginePlumeProfile p = new EnginePlumeProfile();
             if (EngineClusterUtils.IsSolidRocket(engine)) { p.kind = PlumeKind.Solid; return p; }
@@ -329,36 +333,36 @@ namespace RaymarchedPlumeTrails
             if (fxEngine != null && !string.IsNullOrEmpty(fxEngine.powerEffectName) && fxEngine.powerEffectName.IndexOf("SolidSmoke", StringComparison.OrdinalIgnoreCase) >= 0)
             { ModCompat.NoteAvalanche(); p.kind = PlumeKind.Solid; return p; }
 
-            bool hydrogen = false, methane = false, lf = false, ox = false, air = false, mono = false, other = false;
-            if (engine != null && engine.propellants != null)
+            p.kind = KindOf(fuels);
+            p.enabled = p.kind != PlumeKind.None && p.kind != PlumeKind.Nuclear;
+            return p;
+        }
+
+        // the storable propellants of RealFuels, by how their names start
+        private static readonly string[] Storable = { "MonoPropellant", "MMH", "UDMH", "UH25", "Aerozine", "Hydrazine", "Tonka", "NTO", "MON", "IRFNA", "NitricAcid" };
+
+        internal static PlumeKind KindOf(List<string> fuels)
+        {
+            bool hydrogen = false, methane = false, lf = false, ox = false, air = false, storable = false, other = false;
+            foreach (string n in fuels)
             {
-                for (int i = 0; i < engine.propellants.Count; i++)
-                {
-                    string n = engine.propellants[i] != null ? engine.propellants[i].name : null;
-                    if (string.IsNullOrEmpty(n)) continue;
-                    if (n.IndexOf("Hydrogen", StringComparison.OrdinalIgnoreCase) >= 0) hydrogen = true;
-                    else if (n.IndexOf("Methane", StringComparison.OrdinalIgnoreCase) >= 0) methane = true;
-                    else if (n == "LiquidFuel") lf = true;
-                    else if (n == "Oxidizer" || n.IndexOf("LqdOxygen", StringComparison.OrdinalIgnoreCase) >= 0) ox = true;
-                    else if (n == "IntakeAir" || n == "IntakeAtm") air = true;
-                    else if (n == "MonoPropellant") mono = true;
-                    else if (n != "ElectricCharge" && n != "EnrichedUranium") other = true;
-                }
+                if (n.IndexOf("Hydrogen", StringComparison.OrdinalIgnoreCase) >= 0) hydrogen = true;
+                else if (n.IndexOf("Methane", StringComparison.OrdinalIgnoreCase) >= 0) methane = true;
+                else if (n == "LiquidFuel") lf = true;
+                else if (n == "Oxidizer" || n.IndexOf("LqdOxygen", StringComparison.OrdinalIgnoreCase) >= 0) ox = true;
+                else if (n == "IntakeAir" || n == "IntakeAtm") air = true;
+                else if (Array.Exists(Storable, s => n.StartsWith(s, StringComparison.Ordinal))) storable = true;
+                else if (n != "ElectricCharge" && n != "EnrichedUranium") other = true;
             }
 
             // Jets (air-breathing), ion/xenon and similar make no rocket plume.
-            if (air) p.kind = PlumeKind.None;
-            else if (hydrogen && ox) p.kind = PlumeKind.Hydrolox;
-            else if (hydrogen) p.kind = PlumeKind.Nuclear;       // hydrogen alone: a nuclear thermal rocket, pure H2 exhaust
-            else if (methane) p.kind = PlumeKind.Methalox;
-            else if (lf && ox) p.kind = PlumeKind.Kerolox;
-            else if (lf) p.kind = PlumeKind.Nuclear;             // LiquidFuel with no oxidizer (NERV)
-            else if (mono) p.kind = PlumeKind.Hypergolic;
-            else if (other) p.kind = PlumeKind.None;             // xenon etc.
-            else p.kind = PlumeKind.Kerolox;
-
-            p.enabled = p.kind != PlumeKind.None && p.kind != PlumeKind.Nuclear;
-            return p;
+            if (air) return PlumeKind.None;
+            if (hydrogen) return ox ? PlumeKind.Hydrolox : PlumeKind.Nuclear;      // hydrogen alone: a nuclear thermal rocket, pure H2 exhaust
+            if (methane) return PlumeKind.Methalox;
+            if (lf) return ox ? PlumeKind.Kerolox : PlumeKind.Nuclear;             // LiquidFuel with no oxidizer (NERV)
+            if (storable) return PlumeKind.Hypergolic;
+            // anything else burnt with liquid oxygen is a carbon fuel (Kerosene, RP-1, ethanol); without oxygen it is xenon and the like
+            return other && !ox ? PlumeKind.None : PlumeKind.Kerolox;
         }
     }
 }

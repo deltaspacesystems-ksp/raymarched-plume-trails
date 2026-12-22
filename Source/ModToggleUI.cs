@@ -56,6 +56,7 @@ namespace RaymarchedPlumeTrails
 
         private void OnDestroy()
         {
+            Close();      // leaving the flight with the window open keeps the changes
             if (SettingsView.EnabledChanged == (System.Action<bool>)OnEnabledChanged) SettingsView.EnabledChanged = null;
             GameEvents.onGUIApplicationLauncherReady.Remove(AddButton);
             if (button != null && ApplicationLauncher.Instance != null)
@@ -235,7 +236,7 @@ namespace RaymarchedPlumeTrails
         internal static void PrintValues()
         {
             Debug.Log(string.Format(
-                    "[PlumeTrails] tuning: Detail={0:F2} Erosion={1:F2} Interior={2:F2} " +
+                    "[PlumeTrails] tuning: Detail={0:F2} Erosion={1:F2} " +
                     "Warp={2:F2} NoiseScale={3:F3} Density={4:F2} Absorption={5:F2} " +
                     "Ambient={6:F2} SelfShadow={7:F2} ShadowSoft={8:F2} ShadowDark={9:F2} SpineBlend={10:F2} LightReach={11:F0} Macro={12:F2}/{13:F3}",
                     SmokeTuning.DetailStrength, SmokeTuning.EdgeErosionStrength,
@@ -481,7 +482,9 @@ namespace RaymarchedPlumeTrails
             SmokeTuning.NewTrailRoot = STog(SmokeTuning.NewTrailRoot, "Smoke grows out of the flame", "The exhaust leaves along the nozzle and curls into the path of a turning rocket.");
             SmokeTuning.NewTrailShadow = STog(SmokeTuning.NewTrailShadow, "Shadow on the ground", "The trail casts a shadow on the ground and the buildings.");
             SmokeTuning.HideStockSmoke = STog(SmokeTuning.HideStockSmoke, "Hide the engines' own smoke", "Stock, SmokeScreen and Waterfall smoke is not drawn, on any engine.");
-            SmokeTuning.EveCloudOcclusion = STog(SmokeTuning.EveCloudOcclusion > 0.5f, "Clouds hide smoke behind them", "With EVE's raymarched clouds: smoke that is behind a cloud is covered by it, instead of lying over the cloud.") ? 1f : 0f;
+            bool cloudsHide = SmokeTuning.EveCloudOcclusion > 0.5f;
+            if (STog(cloudsHide, "Clouds hide smoke behind them", "With EVE's raymarched clouds: smoke that is behind a cloud is covered by it, instead of lying over the cloud.") != cloudsHide)
+                SmokeTuning.EveCloudOcclusion = cloudsHide ? 0f : 1f;      // only when clicked: the advanced view has the values in between
             GUI.enabled = ModSettings.Enabled;
 
             Head("Engine effects");

@@ -119,7 +119,7 @@ namespace RaymarchedPlumeTrails
                         if (t == null) continue;
                         cands.Add(new Candidate
                         {
-                            key = ((long)part.flightID << 4) + ti + ((long)engine.GetInstanceID() & 0xF) * 0,
+                            key = t.GetInstanceID(),      // a part can have two engines burning at once
                             part = part, engine = engine, prof = prof, t = t, nozzles = n, fx = fx,
                             thrustN = engine.maxThrust * 1000f / n,
                             dist2 = (t.position - eye).sqrMagnitude
@@ -297,7 +297,7 @@ namespace RaymarchedPlumeTrails
                 Plume p = plumes[stale[i]];
                 if (p.go != null) p.go.SetActive(false);
                 SmokeRenderRegistry.SetActive(p.mr, false);
-                if (now - p.seen > 4f) { Kill(p); plumes.Remove(stale[i]); }
+                if (now - p.seen > 4f) { Kill(p); plumes.Remove(stale[i]); flameSmooth.Remove(stale[i]); flameMeasure.Remove(stale[i]); }
             }
         }
 

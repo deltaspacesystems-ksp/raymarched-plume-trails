@@ -21,6 +21,7 @@ namespace RaymarchedPlumeTrails
         private ComputeBuffer spatialBuffer;
 
         public int Count { get; private set; }
+        public int BlockCount => (Count + FanOut * FanOut - 1) / (FanOut * FanOut);
         public Vector3 Min { get; private set; }
         public Vector3 Max { get; private set; }
 
@@ -53,7 +54,7 @@ namespace RaymarchedPlumeTrails
         {
             // The shader reads the real segment count; the unused tail of the final chunk needs no upload.
             int chunkCount = (Count + FanOut - 1) / FanOut;
-            int blockCount = (chunkCount + FanOut - 1) / FanOut;
+            int blockCount = BlockCount;
             for (int c = 0; c < chunkCount; c++)
                 chunks[c] = BoundChunk(c * FanOut, Mathf.Min((c + 1) * FanOut, Count));
 
@@ -92,13 +93,28 @@ namespace RaymarchedPlumeTrails
             properties.SetInt("_TrSpatialCount", spatialCount);
         }
 
-        // from a point (trail frame) to the nearest smoke, 0 inside it
-        public float Distance(Vector3 p)
+        // Distance to the nearest smoke, capped at the range the resolution selector uses.
+        public float Distance(Vector3 p, float maxDistance)
         {
-            float best = float.MaxValue;
-            for (int s = 0; s < Count; s++)
-                best = Mathf.Min(best, SegmentDistance(p, segments[s * VectorsPerSegment], segments[s * VectorsPerSegment + 1]));
-            return Mathf.Max(best, 0f);
+            float best = maxDistance;
+            int chunkCount = (Count + FanOut - 1) / FanOut;
+            for (int c = 0; c < chunkCount; c++)
+            {
+                Vector4 bound = chunks[c];
+                // The uploaded sphere contains the inflated capsules. Leave room for float rounding at its edge.
+                float reach = bound.w + best + Mathf.Max(0.01f, bound.w * 1e-5f);
+                if ((p - (Vector3)bound).sqrMagnitude > reach * reach) continue;
+
+                int end = Mathf.Min((c + 1) * FanOut, Count);
+                for (int s = c * FanOut; s < end; s++)
+                {
+                    int index = s * VectorsPerSegment;
+                    float distance = SegmentDistance(p, segments[index], segments[index + 1]);
+                    if (distance <= 0f) return 0f;
+                    best = Mathf.Min(best, distance);
+                }
+            }
+            return best;
         }
 
         // to the surface of one capsule (xyz = end, w = radius there); negative inside

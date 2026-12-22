@@ -247,16 +247,27 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 float4 cur = SampleSmokeByDepth(uv, sampledUv, depthEdge);
                 if (_PlumeHistoryValid < 0.5) return cur;
 
-                // No valid volume on this ray means there is no position to reproject.
+                float2 texel = abs(_MainTex_TexelSize.xy);
+                float2 base = (floor(uv / texel) + 0.5) * texel;
+
+                // This ray met no smoke, so it has no position to reproject: the thickest smoke next to it lends its own. Without it the rim of the smoke
+                // had no history in every frame in which the jittered ray just missed it, and thin strands flickered.
                 float4 aux = tex2D(_PlumeAux, sampledUv);
+                [branch] if (aux.y <= 1e-4)
+                {
+                    [unroll] for (int n = 0; n < 9; n++)
+                    {
+                        float2 nearUv = base + float2(n % 3 - 1, n / 3 - 1) * texel;
+                        float4 near_ = tex2Dlod(_PlumeAux, float4(nearUv, 0.0, 0.0));
+                        if (near_.y > aux.y) { aux = near_; sampledUv = nearUv; }
+                    }
+                }
                 if (aux.y <= 1e-4) return cur;
 
                 // 3x3 neighbourhood of the CURRENT frame, read at texel centres. History
                 // is clamped into this range: anything the current frame does not support
                 // (smoke that has moved on, an edge that has been uncovered) is thrown away
                 // instead of smeared behind as a ghost.
-                float2 texel = abs(_MainTex_TexelSize.xy);
-                float2 base = (floor(uv / texel) + 0.5) * texel;
                 float4 nmin = cur, nmax = cur, m1 = float4(0, 0, 0, 0), m2 = float4(0, 0, 0, 0);
                 for (int y = -1; y <= 1; y++)
                 {

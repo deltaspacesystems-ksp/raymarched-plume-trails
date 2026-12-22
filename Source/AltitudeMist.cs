@@ -14,11 +14,13 @@ namespace RaymarchedPlumeTrails
     {
         private const int MaxMists = 8;
         private const float ReadInterval = 0.2f;      // physics and flame size of a nozzle: read this often, not every frame
+        private const float ThrottleReadInterval = 0.04f;      // the same while its throttle moves
+        private const float Response = 0.06f;                  // s: the exhaust crosses the mist in a fraction of a second, so it follows the throttle at once
 
         private class Nozzle
         {
             public Part part; public ModuleEngines engine; public EnginePlumeProfile prof; public PartModule fx; public Transform t;
-            public float read, de, pr, theta, thrust, flameLength, flameWidth;
+            public float read, readThrottle, level, de, pr, theta, thrust, flameLength, flameWidth;
             public Color flame;
         }
 
@@ -28,7 +30,7 @@ namespace RaymarchedPlumeTrails
             public MeshRenderer mr;
             public Material mat;
             public MaterialPropertyBlock mb = new MaterialPropertyBlock();
-            public float seen, seed, flameEnd, flameRadius, strength, wall, ice;
+            public float seen, seed, flameEnd, flameRadius, strength, wall, ice, throttle; public Vector3 bend;
         }
 
         private readonly Dictionary<long, Mist> mists = new Dictionary<long, Mist>();
@@ -48,7 +50,6 @@ namespace RaymarchedPlumeTrails
         //                   r^2 = r1^2 + 2 a d - b d^2. Without pa this is the blast wave, r ~ (F / 2q)^(1/4) sqrt(x)
         //   at the end      at d = a / b the pressures are equal and it stops widening: r = sqrt(F / (4 pa))
         // curve = (r1, a, b, a / b). length is where the drawing stops, not a physical end. spread: 0..1, how far it has opened.
-        // shortcut: lies along the exhaust axis; at a large angle of attack the far part should bend towards the airflow.
         public static void Shape(float re, float thrust, float pa, float q, float theta, float x0,
                                  out float tan, out float x1, out Vector4 curve, out float length, out float spread)
         {
@@ -99,6 +100,13 @@ namespace RaymarchedPlumeTrails
             wall = Mathf.Clamp(wall + 0.15f * humidity, 0.08f, 1f);
             ice = Mathf.Clamp01((250f - temperature) / 30f) * water;
             density = (0.5f + water) * (1f + 0.5f * humidity) * (1f + 0.5f * ice);
+        }
+
+        // THE AIRFLOW BENDS IT: flying across the air pushes the far end of the mist downwind. The slope of its axis at the end; the shader spreads
+        // it as x^2, so it still leaves the nozzle straight. `velocity` is that of the vessel through the air, q the real dynamic pressure (Pa).
+        public static Vector3 Bend(Vector3 axis, Vector3 velocity, float q)
+        {
+            return Vector3.ProjectOnPlane(-velocity.normalized, axis) * (0.8f * q / (q + VacuumDynamicPressure));
         }
 
         // which nozzles share a mist: closer than 4 exit diameters to the first of the group and pointing the same way (within 20 degrees)
@@ -165,6 +173,7 @@ namespace RaymarchedPlumeTrails
         {
             float now = Time.time;
             drawn = 0;
+            if (nozzles.Count > 1000) nozzles.Clear();      // nozzles of vessels long gone
             if (SmokeTuning.AltitudeMist && ModSettings.Enabled && ShaderCache.AltitudeMistShader != null)
             {
                 List<Vessel> loaded = FlightGlobals.VesselsLoaded;
@@ -185,16 +194,26 @@ namespace RaymarchedPlumeTrails
 
         private void Collect(Vessel v, Part part, ModuleEngines engine, EnginePlumeProfile prof, PartModule fx, float now)
         {
-            if (!Blooms(engine, prof) || engine.thrustTransforms.Count == 0 || engine.atmosphereCurve == null) return;
+            if (engine.thrustTransforms == null || engine.atmosphereCurve == null) return;
+            bool live = Blooms(engine, prof);
+            float throttle = live ? Mathf.Clamp01(engine.currentThrottle) : 0f;
             for (int ti = 0; ti < engine.thrustTransforms.Count; ti++)
             {
                 Transform t = engine.thrustTransforms[ti];
                 if (t == null) continue;
-                long key = ((long)part.flightID << 8) + ti;
+                long key = t.GetInstanceID();      // a part can have two engines burning at once
                 Nozzle n;
-                if (!nozzles.TryGetValue(key, out n)) nozzles[key] = n = new Nozzle();
-                if (n.t != t || now - n.read >= ReadInterval)
+                if (!nozzles.TryGetValue(key, out n))
                 {
+                    if (!live) continue;
+                    nozzles[key] = n = new Nozzle();
+                }
+                n.level = Mathf.Lerp(n.level, throttle, 1f - Mathf.Exp(-Time.deltaTime / Response));
+                if (!live && n.level < 0.01f) continue;      // an engine that has just stopped keeps its last shape while its mist thins out
+                bool moved = Mathf.Abs(throttle - n.readThrottle) > 0.01f;
+                if (live && (n.t != t || now - n.read >= (moved ? ThrottleReadInterval : ReadInterval)))
+                {
+                    n.readThrottle = throttle;
                     n.part = part; n.engine = engine; n.prof = prof; n.fx = fx; n.t = t;
                     Read(v, n);
                     n.read = now;
@@ -263,7 +282,7 @@ namespace RaymarchedPlumeTrails
                 centre += positions[i] * w; axis += axes[i] * w;
                 theta += n.theta * w; thrust += n.thrust;
                 pr += n.pr * w; water += WaterShare(n.prof.kind) * w; area += w; members++;
-                float t = Mathf.Clamp01(n.engine.currentThrottle);
+                float t = n.level;
                 throttle = Mathf.Max(throttle, t);
                 flame += n.flame * (n.prof.LightMul * t * w);
                 flameEnd = Mathf.Max(flameEnd, n.flameLength * SmokeTuning.WaterfallHandoff);
@@ -308,13 +327,16 @@ namespace RaymarchedPlumeTrails
                 m.flameEnd = x0; m.flameRadius = r0; m.wall = wall; m.ice = ice;
                 mists[key] = m;
             }
-            // the flame flickers and its measure jumps with it: eased, and the mist comes and goes over half a second
-            float ease = 1f - Mathf.Exp(-Time.deltaTime / 0.4f);
+            // the flame flickers and its measure jumps with it: eased, but hardly while the throttle moves
+            bool throttling = Mathf.Abs(throttle - m.throttle) > 0.03f;
+            m.throttle = Mathf.Lerp(m.throttle, throttle, 1f - Mathf.Exp(-Time.deltaTime / 0.4f));
+            float ease = 1f - Mathf.Exp(-Time.deltaTime / (throttling ? Response : 0.4f));
             m.flameEnd = Mathf.Lerp(m.flameEnd, x0, ease);
             m.flameRadius = Mathf.Lerp(m.flameRadius, r0, ease);
             m.strength = Mathf.Lerp(m.strength, strength, ease);
             m.wall = Mathf.Lerp(m.wall, wall, ease);          // an engine of the cluster that goes out changes it gradually
             m.ice = Mathf.Lerp(m.ice, ice, ease);
+            m.bend = Vector3.Lerp(m.bend, Bend(axis, (Vector3)v.srf_velocity, (float)(v.dynamicPressurekPa * 1000.0)), ease);
             m.seen = now;
             drawn++;
 
@@ -327,16 +349,19 @@ namespace RaymarchedPlumeTrails
             Shape(exitRadius, thrust * wide * wide, pa, q, Mathf.Min(theta, WidestLipAngle), m.flameEnd,
                   out tan, out x1, out curve, out length, out spread);
             length *= SmokeTuning.AltitudeMistLength;
-            float rMax = 1.25f * Radius(length, tan, x1, curve);
+            Vector3 bend = Vector3.ProjectOnPlane(m.bend, axis);                                       // eased, so it lags behind a turn
+            float rMax = 1.25f * Radius(length, tan, x1, curve) + 0.5f * bend.magnitude * length;      // the box is straight: room for the bent end
             Vector3 right = Vector3.Cross(axis, Mathf.Abs(Vector3.Dot(axis, Vector3.up)) > 0.95f ? Vector3.right : Vector3.up).normalized;
             m.go.transform.position = centre + axis * (length * 0.5f);
             m.go.transform.rotation = Quaternion.LookRotation(Vector3.Cross(axis, right), right);
             m.go.transform.localScale = new Vector3(length, 2f * rMax, 2f * rMax);
-            // opened wide it is a thin shell, as behind a blast wave (unless the wall is set by hand), and smooth
+            // opened wide it has a thinner inside (unless the wall is set by hand)
             Fill(m.mb, centre, axis, length, rMax, m.flameRadius, tan, m.flameEnd, x1, curve, m.strength, m.seed,
-                 // carried downstream; shown slower than the real jet, which would only flicker between frames
-                 (now % 300f) * Mathf.Max(6f * curve.x, 20f), Mathf.Clamp(Mathf.RoundToInt(40f * SmokeQuality.Current.marchScale), 20, 96),
-                 SmokeTuning.AltitudeMistWallManual ? m.wall : Mathf.Lerp(m.wall, 0.25f, spread), m.ice, spread);
+                 // carried downstream; shown slower than the real jet, which would only flicker between frames. The noise repeats every 8: after 160 s
+                 // both of its layers are back where they were
+                 now % 160f, Mathf.Clamp(Mathf.RoundToInt(40f * SmokeQuality.Current.marchScale), 20, 96),
+                 SmokeTuning.AltitudeMistWallManual ? m.wall : Mathf.Lerp(m.wall, 0.45f, spread), m.ice, spread,
+                 Vector3.ProjectOnPlane(lead.t.up, axis).normalized, bend);
             float bright = SmokeTuning.AltitudeMistBrightness;
             Light(m.mb, ScattererSun.TintAt(centre) * bright, new Color(0.20f, 0.28f, 0.42f) * bright,
                   flame * bright, Mathf.Max(2.5f * m.flameEnd, 2f * curve.x));      // a wide bloom is lit further out
@@ -351,7 +376,7 @@ namespace RaymarchedPlumeTrails
 
         // also used by the offline preview, so that it draws what the game draws
         public static void Fill(MaterialPropertyBlock mb, Vector3 nozzle, Vector3 axis, float length, float rMax, float r0, float tan, float x0, float x1,
-                                Vector4 curve, float strength, float seed, float flow, int steps, float wall, float ice, float glow)
+                                Vector4 curve, float strength, float seed, float flow, int steps, float wall, float ice, float glow, Vector3 side, Vector3 bend)
         {
             mb.SetVector("_MistFrame", new Vector4(nozzle.x, nozzle.y, nozzle.z, length));
             mb.SetVector("_MistAxis", new Vector4(axis.x, axis.y, axis.z, rMax));
@@ -361,6 +386,9 @@ namespace RaymarchedPlumeTrails
             mb.SetFloat("_MistWall", Mathf.Clamp(wall, 0.08f, 1f));
             mb.SetFloat("_MistIce", ice);
             mb.SetFloat("_MistGlow", glow);
+            mb.SetVector("_MistSide", side);
+            bend /= 2f * length;
+            mb.SetVector("_MistBend", new Vector4(bend.x, bend.y, bend.z, bend.magnitude * 2f * length));
         }
 
         public static void Light(MaterialPropertyBlock mb, Color sun, Color planet, Color flame, float flameReach)

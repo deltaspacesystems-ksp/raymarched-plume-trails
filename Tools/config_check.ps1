@@ -140,6 +140,49 @@ Check ($w0 -eq 20 -and $w60 -gt 150 -and $w60 -lt 160 -and $w999 -eq 300) "old s
 
 # a chain handed to a new key starts at the old one's tip (burnout and separation left a gap); an ended chain hands nothing over
 $ct = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail'); $priv = [Reflection.BindingFlags]'NonPublic,Instance'
+$fitHead = $ct.GetMethod('FitHeadToNozzle', [Reflection.BindingFlags]'NonPublic,Static')
+$rotationType = $fitHead.GetParameters()[4].ParameterType
+$sampled = [Vector3d[]]@(0..6 | ForEach-Object { [Vector3d]::new((6000000 + 2 * $_), (120 - 0.1 * $_ * $_), 0) })
+$fitted = [Vector3d[]]::new(7)
+foreach ($hz in 30, 60, 120, 240) {
+    foreach ($tick in 0.02, 0.08, 0.32) {
+        for ($frame = 0; $frame -lt 9; $frame++) {
+            # Use a fractional tick and body-fixed coordinates large enough to expose a float conversion before subtracting.
+            $age = ($frame / $hz) % $tick
+            $angle = 5 * $age
+            $target = [Vector3d]::new((6000000 + 350 * $age), (120 - 35 * $age), 7)
+            $turn = [Activator]::CreateInstance($rotationType, [object[]]@([double]0, [double]0, [Math]::Sin($angle / 2), [Math]::Cos($angle / 2)))
+            $null = $fitHead.Invoke($null, [object[]]@($sampled, $fitted, [int]7, $target, $turn))
+            $dx = 2 * [Math]::Cos($angle) + 0.1 * [Math]::Sin($angle)
+            $dy = 2 * [Math]::Sin($angle) - 0.1 * [Math]::Cos($angle)
+            Check (Near $fitted[0].x $target.x) "root loses the rendered nozzle at $hz Hz / $tick s"
+            Check ((Near ($fitted[1].x - $fitted[0].x) $dx) -and (Near ($fitted[1].y - $fitted[0].y) $dy)) "root tangent lags the nozzle at $hz Hz / $tick s"
+            Check ((Near $fitted[6].x $sampled[6].x) -and (Near $fitted[6].z $sampled[6].z)) "the wake moved with the nozzle"
+        }
+    }
+}
+
+$stampType = $ct.GetNestedType('EmissionStamp', [Reflection.BindingFlags]'NonPublic')
+$expired = $stampType.GetMethod('Expired')
+$normal = [Activator]::CreateInstance($stampType, [object[]]@([single]10, [single]0.02))
+$warp = [Activator]::CreateInstance($stampType, [object[]]@([single]10, [single]0.32))
+Check (-not $expired.Invoke($normal, [object[]]@([single]10.40, [single]0.32, [single]0.3))) 'entering physics warp must preserve the emission chain'
+Check (-not $expired.Invoke($warp, [object[]]@([single]10.40, [single]0.02, [single]0.3))) 'leaving physics warp must preserve the emission chain'
+Check ($expired.Invoke($normal, [object[]]@([single]10.40, [single]0.02, [single]0.3))) 'a normal emission gap still closes the chain'
+Check ($expired.Invoke($warp, [object[]]@([single]10.7, [single]0.32, [single]0.3))) 'a stopped chain still closes during warp'
+
+$emission = $mod.GetType('RaymarchedPlumeTrails.LaunchSmokeController').GetMethod('EmissionForAtmosphere', [Reflection.BindingFlags]'NonPublic,Static')
+function AtmosphericEmission([bool]$atmosphere, [single]$density) { $emission.Invoke($null, [object[]]@($atmosphere, $density)) }
+Check ((AtmosphericEmission $true 0) -eq 0 -and (AtmosphericEmission $true 1) -eq 1) 'atmospheric emission limits'
+$thinLayer = AtmosphericEmission $true 0.01
+Check ($thinLayer -gt 0 -and $thinLayer -lt (AtmosphericEmission $true 0.05)) 'thin air must reduce emission'
+$airless = $tuning.GetField('AirlessBodyPlume')
+$airless.SetValue($null, $false)
+Check ((AtmosphericEmission $false 0) -eq 0) 'no atmospheric smoke in vacuum by default'
+$airless.SetValue($null, $true)
+Check ((AtmosphericEmission $false 0) -eq 1) 'the airless smoke option still emits'
+$airless.SetValue($null, $false)
+
 $trail = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($ct)
 foreach ($n in 'chainOf', 'liveTipOf', 'latestNode', 'lastPush', 'nodes', 'renderNodes') { $f = $ct.GetField($n, $priv); $f.SetValue($trail, [Activator]::CreateInstance($f.FieldType)) }
 function Of([string]$n) { , $ct.GetField($n, $priv).GetValue($trail) }
@@ -160,6 +203,9 @@ $r100 = MistRadius $thin ($thin[7] + 100); $r400 = MistRadius $thin ($thin[7] + 
 $ratio = ($r400 * $r400 - $thin[8].x * $thin[8].x) / ($r100 * $r100 - $thin[8].x * $thin[8].x)
 Check ($ratio -gt 3.7 -and $ratio -le 4.01) "in thin air it widens as a blast wave, with the square root of the distance ($ratio)"
 Check ((MistRadius $low 100) -lt (MistRadius $mid 100) -and (MistRadius $mid 100) -lt (MistRadius $thin 100)) "it is wider higher up"
+function BendOf($velocity, $q) { $mist.GetMethod('Bend').Invoke($null, [object[]]@([UnityEngine.Vector3]::down, $velocity, [single]$q)) }
+$up = BendOf ([UnityEngine.Vector3]::new(0, 500, 0)) 20000; $side = BendOf ([UnityEngine.Vector3]::new(500, 500, 0)) 20000; $void = BendOf ([UnityEngine.Vector3]::new(500, 500, 0)) 0
+Check ($up.magnitude -lt 0.001 -and $side.x -lt -0.4 -and [math]::Abs($side.y) -lt 0.001 -and $void.magnitude -eq 0) "the airflow bends the mist downwind, not in vacuum ($($side.x))"
 $phys = $mod.GetType('RaymarchedPlumeTrails.PlumePhysics')
 $spec = [Activator]::CreateInstance($mod.GetType('RaymarchedPlumeTrails.EngineSpec'))
 $spec.thrust = 200000; $spec.mdot = 65; $spec.throttle = 1; $spec.ispVac = 320; $spec.ispSL = 280
@@ -171,6 +217,17 @@ function WeatherOf($wet, $t, $amount) { $o = [object[]]@([single]$wet, [single]$
 $dry = WeatherOf 0 288 1; $icy = WeatherOf 1 220 1; $off = WeatherOf 1 220 0
 Check ($dry[5] -lt 1 -and $icy[5] -gt 2 -and $icy[3] -gt $dry[3]) "weather layers: dry $($dry[3..5] -join '/'), icy $($icy[3..5] -join '/')"
 Check ($off[3] -eq 1 -and $off[4] -eq 1 -and $off[5] -eq 1) "weather at 0 changes the trail"
+
+# what an engine burns decides its smoke: stock, and the propellant names of RealFuels
+$kindOf = $profiles.GetMethod('KindOf', [Reflection.BindingFlags]'NonPublic,Static')
+foreach ($c in 'LiquidFuel,Oxidizer=Kerolox', 'Kerosene,LqdOxygen=Kerolox', 'RP-1,LqdOxygen=Kerolox', 'Ethanol75,LqdOxygen=Kerolox', 'LqdHydrogen,LqdOxygen=Hydrolox', 'LqdHydrogen=Nuclear',
+                'LqdMethane,LqdOxygen=Methalox', 'LiquidFuel=Nuclear', 'MonoPropellant=Hypergolic', 'MMH,NTO=Hypergolic', 'Aerozine50,NTO=Hypergolic', 'UDMH,IRFNA-III=Hypergolic', 'MMH,MON3=Hypergolic',
+                'XenonGas,ElectricCharge=None', 'LiquidFuel,IntakeAir=None', 'Kerosene,IntakeAir=None') {
+    $names, $want = $c -split '='
+    $list = New-Object 'System.Collections.Generic.List[string]'; $names -split ',' | ForEach-Object { $list.Add($_) }
+    $got = $kindOf.Invoke($null, [object[]]@(, $list.psobject.BaseObject))
+    Check ("$got" -eq $want) "$names is taken for $got, should be $want"
+}
 
 if ($fail.Count) { $fail | ForEach-Object { "FAIL: $_" }; throw "config check failed ($($fail.Count))" }
 "config check ok: $($kinds.Count) kinds, $($docKeys.Count) RPT_ENGINE keys, $($named.Count) settings in the window, docs and code agree"

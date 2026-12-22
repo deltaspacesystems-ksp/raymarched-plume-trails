@@ -142,9 +142,15 @@ namespace RaymarchedPlumeTrails
         private void Remove()
         {
             if (cb != null && cbCam != null) cbCam.RemoveCommandBuffer(CameraEvent.AfterEverything, cb);
+            if (cb != null) cb.Release();
             cb = null; cbCam = null;
         }
 
-        private void OnDestroy() { Remove(); }
+        private void OnDestroy()
+        {
+            Remove();
+            if (mat != null) Destroy(mat);
+            if (quad != null) Destroy(quad);
+        }
     }
 }

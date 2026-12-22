@@ -39,6 +39,28 @@ foreach ($case in @(@(0.6, 2500, 0), @(0.6, 2500, 12), @(1.8, 2600, 30), @(0.2, 
 }
 Check ($J::Make(0.6, 0, 5).Travel(10) -eq 0) 'no exhaust speed, no push'
 
+# A thinner birth layer slows the entrainment law without changing its inverse.
+$randomJet = New-Object Random 17
+for ($n = 0; $n -lt 600; $n++) {
+    $r = 0.2 + 5.0 * $randomJet.NextDouble()
+    $u = 100.0 + 3000.0 * $randomJet.NextDouble()
+    $x = 40.0 * $randomJet.NextDouble()
+    $air = $randomJet.NextDouble()
+    $age = 0.01 + 5.0 * $randomJet.NextDouble()
+    $sea = $J::Make($r, $u, $x)
+    $full = $J::Make($r, $u, $x, 1)
+    $thin = $J::Make($r, $u, $x, $air)
+    $thinTravel = $thin.Travel($age)
+    $rate = 0.2 * (1 - 0.35 * (1 - [Math]::Sqrt($air)))
+    $probe = 0.7 * $thin.MaxTravel
+    Check ($sea.Travel($age) -eq $full.Travel($age)) "explicit sea level changes the reference jet ($n)"
+    Check ($thinTravel -ge $sea.Travel($age) - 0.001) "thin air shortens the jet ($n)"
+    Check ([Math]::Abs($thin.Growth($age) - $rate * $thinTravel) -lt 0.001) "mixing and travel diverge ($n)"
+    Check ([Math]::Abs($thin.Travel($thin.AgeAt($probe)) - $probe) -lt 0.05) "thin-air inverse diverges ($n)"
+    Check ($thinTravel -le $thin.MaxTravel + 0.001) "thin-air jet goes beyond its cap ($n)"
+    if ($script:failed -gt 10) { break }
+}
+
 # the age window: sampled against brute force along the segment
 $random = New-Object Random 7
 for ($n = 0; $n -lt 3000; $n++) {
