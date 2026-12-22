@@ -20,13 +20,14 @@ namespace RaymarchedPlumeTrails
         // cone (at 1.3 the edge of the capsule was the edge of the smoke: straight, "cut" sides)
         public const float Inflate = 1.6f;           // 64 blocks x 8 chunks x 8 segments (the shader keeps a 64 bit mask of blocks)
         internal enum TrailPhase { Independent, Nozzle, Group }
-        private struct Node { public Vector3d rel; public float r0; public float t; public float dens; public int chain; public Vector3d jetDir; public TrailJet jet; public float jetPush; public PlumeKind kind; public TrailPhase phase; public float expansionScale; public float window; public float enclose; public float life, lift; public Vector3 wind; public float shear; public float stay; }
+        private struct Node { public Vector3d rel; public float r0; public float t; public float dens; public int chain; public Vector3d jetDir; public TrailJet jet; public float jetPush; public PlumeKind kind; public TrailPhase phase; public float expansionScale; public float window; public float enclose; public float life, lift, every, evaporation, fire; public int order; public Vector3 wind; public float shear; public float stay; }
 
         // how the smoke leaves its nozzle: the direction (world) and the jet that carries it on (see TrailJet); push scales the jet (0 = the smoke stays where it is born)
         // window (s): a strand of one nozzle in a group is drawn up to this age, the common column of a group from this age on (0 for a lone nozzle);
         // enclose (m, column only): never thinner than this, so the column takes in all its strands where it takes over
-        // life (s), lift (m/s, on top of the heat lift), every (s between two nodes): 0 = as the trail of an engine; the smoke of a flame trench has its own
-        internal struct TrailMotion { public Vector3 direction; public TrailJet jet; public float push, window, enclose, life, lift, every; }
+        // life (s), lift (m/s, on top of the heat lift), every (s between two nodes): 0 = as the trail of an engine; the smoke of a flame trench has its own,
+        // and evaporation (s) and fire (0..1) are for it alone (PadJet)
+        internal struct TrailMotion { public Vector3 direction; public TrailJet jet; public float push, window, enclose, life, lift, every, evaporation, fire; }
 
         private static CapsuleTrail instance;
 
@@ -46,6 +47,7 @@ namespace RaymarchedPlumeTrails
             public bool valid;
             public Vector3 position;
             public float radius, fade, thin, firm;      // thin: x density, firm: 1 = the crisp edge, toward 0 = blurred (smoke that the wind has pulled apart)
+            public float heat;                          // the fire of a flame trench, below 0 (the shader tells it from the hot gas at a nozzle by the sign)
             public float soot;                          // 0 = white smoke, 1 = black: what the engine type leaves, thinning out with age (SootAt)
             public Vector4 motion;
         }
@@ -232,6 +234,9 @@ namespace RaymarchedPlumeTrails
                 enclose = motion.enclose,
                 life = motion.life,
                 lift = motion.lift,
+                every = motion.every,
+                evaporation = motion.evaporation,
+                fire = motion.fire,
                 kind = kind,
                 phase = phase,
                 expansionScale = expansionScale * spread
@@ -289,6 +294,8 @@ namespace RaymarchedPlumeTrails
 
         private void CommitNode(Node sample)
         {
+            Node before;
+            sample.order = latestNode.TryGetValue(sample.chain, out before) ? before.order + 1 : 0;
             nodes.Add(sample);
             latestNode[sample.chain] = sample;
             // a node is laid almost every frame: put in its place, the sorted list is not sorted again (thousands of copies of a big struct)
@@ -330,8 +337,13 @@ namespace RaymarchedPlumeTrails
                     int k; seen.TryGetValue(nd.chain, out k); seen[nd.chain] = k + 1;
                     if (count[nd.chain] == 1 && now - nd.t > 1f && !latestNode.ContainsKey(nd.chain)) continue;          // a node that joins to nothing draws nothing (on a live chain it joins to the head)
                     bool edge = k == 0 || k == count[nd.chain] - 1;                  // the first and the last node of a chain stay
-                    if (!edge && !FarEnough(thinLast[nd.chain], Place(nd, now), share * RadiusAt(nd, now - nd.t))) continue;
-                    keep.Add(nd); thinLast[nd.chain] = Place(nd, now);
+                    if (nd.every > 0f)      // a flame trench: only what is no longer drawn (PadJet.GoneAge), anything else would jump
+                    {
+                        if (edge || now - nd.t < PadJet.GoneAge(nd.order, nd.every)) keep.Add(nd);
+                        continue;
+                    }
+                    if (!edge && !FarEnough(thinLast[nd.chain], Thrown(nd), share * RadiusAt(nd, now - nd.t))) continue;
+                    keep.Add(nd); thinLast[nd.chain] = Thrown(nd);
                 }
                 if (keep.Count <= 1900 || share > 20f) break;
             }
@@ -342,8 +354,6 @@ namespace RaymarchedPlumeTrails
         internal static bool FarEnough(Vector3d kept, Vector3d next, float spacing) { return (next - kept).sqrMagnitude >= (double)spacing * spacing; }
 
         // where the jet takes the smoke of a node: two nodes born on one spot lie far apart when the nozzle has turned between them
-        // (the smoke of a flame trench is all born on one spot and rises: there it is where the smoke is now)
-        private static Vector3d Place(Node n, float now) { return n.lift > 0f ? n.rel + (Vector3d)Drift(n, now - n.t) : Thrown(n); }
         private static Vector3d Thrown(Node n) { return n.rel + n.jetDir * (double)(n.jetPush * n.jet.MaxTravel); }
 
         // a chain that carries on another one (the same smoke under a new key) starts at the old one's tip: starting at its own first push left a gap of speed * 0.02 s
@@ -618,13 +628,28 @@ namespace RaymarchedPlumeTrails
             value.position = (Vector3)(node.rel - anchor + (Vector3d)drift);
             Vector4 apart = Disperse(Mathf.Max(WindRun(age) * (0.45f + node.wind.magnitude) * node.shear / Mathf.Max(2.2f * radius, 1f) - 0.2f, 0f));      // - 0.2: the fresh column stays as it is
             value.radius = radius * WidthK(node.t) * apart.x;
-            value.thin = apart.y;
+            value.thin = apart.y * PadJet.Thin(node.evaporation, age);
+            value.heat = node.fire > 0f ? -PadJet.Heat(node.fire, node.jet.startRadius, node.jet.startRadius + node.jet.Growth(age), age) : 0f;
             value.firm = apart.z;
             value.fade = FadeAt(node, age) * apart.w;
             value.soot = SootAt(node.kind, age);
             value.motion = PackMotion(useMotion ? RadiusAt(node, Mathf.Max(age - dt, 0f)) / Mathf.Max(radius, 0.01f) : 1f);
             evaluatedNodes[index] = value;
             return value;
+        }
+
+        // a node of a flame trench on its way out (PadJet.Slide): between its own place and the middle of its neighbours
+        private EvaluatedNode EvaluateSliding(int index, float now, float dt, bool useMotion)
+        {
+            EvaluatedNode own = EvaluateNode(index, now, dt, useMotion);
+            Node node = renderNodes[index];
+            float slide = node.every > 0f ? PadJet.Slide(node.order, node.every, now - node.t) : 0f;
+            if (slide <= 0f) return own;
+            int stride = PadJet.Stride(node.order), before = index, after = index;
+            while (before >= 0 && renderNodes[before].chain == node.chain && renderNodes[before].order > node.order - stride) before--;
+            while (after < renderNodes.Count && renderNodes[after].chain == node.chain && renderNodes[after].order < node.order + stride) after++;
+            if (before < 0 || after >= renderNodes.Count || renderNodes[before].chain != node.chain || renderNodes[after].chain != node.chain) return own;
+            return Between(own, Between(EvaluateNode(before, now, dt, useMotion), EvaluateNode(after, now, dt, useMotion), 0.5f), slide);
         }
 
         // the point a share u of the way along a segment, for a segment cut at an age
@@ -637,6 +662,7 @@ namespace RaymarchedPlumeTrails
             n.fade = Mathf.Lerp(a.fade, b.fade, u);
             n.thin = Mathf.Lerp(a.thin, b.thin, u);
             n.firm = Mathf.Lerp(a.firm, b.firm, u);
+            n.heat = Mathf.Lerp(a.heat, b.heat, u);
             n.soot = Mathf.Lerp(a.soot, b.soot, u);
             n.motion = Vector4.Lerp(a.motion, b.motion, u);
             return n;
@@ -646,6 +672,14 @@ namespace RaymarchedPlumeTrails
         // and the noise stands still in the world while the smoke is thrown through it (and the root moves along with the rocket). Told to follow the travel, the history
         // was dragged along while the pattern stayed: balls crawling down the strands and repeated, dashed copies behind the flame. The trail of KSA reports the same:
         // its segments are given a stationary previous position and only their previous radius.
+        // The smoke of a flame trench is the exception: there the pattern does travel (from b to a, the older end), as far as FlowingLobes in the shader lets it.
+        private static void CarryHistory(ref EvaluatedNode a, ref EvaluatedNode b, Vector2 run, float dt)
+        {
+            Vector3 back = (b.position - a.position).normalized * dt;
+            a.motion += (Vector4)(back * (run.x * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 9f, run.x))));
+            b.motion += (Vector4)(back * (run.y * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 9f, run.y))));
+        }
+
         private static Vector4 PackMotion(float radiusRatio)
         {
             return new Vector4(0f, 0f, 0f, radiusRatio);
@@ -680,7 +714,6 @@ namespace RaymarchedPlumeTrails
             if (a.phase != b.phase || b.phase != c.phase) return false;
 
             float radius = RadiusAt(b, now - b.t);
-            if (b.lift > 0f) return !FarEnough(Place(a, now), Place(c, now), 0.5f * radius);
             Vector3d throwA = a.jetDir * (double)(a.jetPush * a.jet.MaxTravel);
             Vector3d throwC = c.jetDir * (double)(c.jetPush * c.jet.MaxTravel);
             // Dense samples in a wide trail can be dropped before evaluating wind and both end radii.
@@ -742,6 +775,7 @@ namespace RaymarchedPlumeTrails
             bool useMotion = SmokeTuning.TemporalUpscale && !SmokeTuning.TrailCostDebug && SystemInfo.supportedRenderTargetCount >= 2;
             int frame = Time.frameCount;
             geometry.Begin();
+            bool flowing = false;
             TrailDump.BeginFrame();
             Dictionary<int, int> prevOfChain = prevScratch;
             prevOfChain.Clear();
@@ -752,7 +786,11 @@ namespace RaymarchedPlumeTrails
             {
                 Node b = renderNodes[i];
                 int pi;
-                if (lodK > 0f && now - b.t > 2f && i + 1 < n && renderNodes[i + 1].chain == b.chain && prevOfChain.TryGetValue(b.chain, out pi))
+                if (b.every > 0f)
+                {
+                    if (now - b.t >= PadJet.GoneAge(b.order, b.every)) continue;
+                }
+                else if (lodK > 0f && now - b.t > 2f && i + 1 < n && renderNodes[i + 1].chain == b.chain && prevOfChain.TryGetValue(b.chain, out pi))
                 {
                     if (CanSkipNode(renderNodes[pi], b, renderNodes[i + 1], now, lodK)) continue;
                 }
@@ -767,8 +805,8 @@ namespace RaymarchedPlumeTrails
                         prevOfChain[b.chain] = i;
                         continue;
                     }
-                    EvaluatedNode a = EvaluateNode(pi, now, dt, useMotion);
-                    EvaluatedNode end = EvaluateNode(i, now, dt, useMotion);
+                    EvaluatedNode a = EvaluateSliding(pi, now, dt, useMotion);
+                    EvaluatedNode end = EvaluateSliding(i, now, dt, useMotion);
                     if (u0 > 0f || u1 < 1f)
                     {
                         EvaluatedNode from = a, to = end;
@@ -777,10 +815,17 @@ namespace RaymarchedPlumeTrails
                     }
                     if (TrailDump.Collecting)
                         TrailDump.Segment("body", b.chain, b.phase.ToString(), now - older.t, now - b.t, a.position, a.radius, end.position, end.radius, a.fade, end.fade, 0.5f * (older.dens + b.dens));
+                    Vector2 run = Vector2.zero;
+                    if (b.lift > 0f)
+                    {
+                        run = new Vector2(older.jet.SpeedAt(now - older.t), b.jet.SpeedAt(now - b.t));
+                        flowing = true;
+                        CarryHistory(ref a, ref end, run, dt);
+                    }
                     if (a.fade > 0f || end.fade > 0f)
                         geometry.Add(a.position, a.radius, end.position, end.radius,
                             new Vector4(a.fade, end.fade, 0.5f * (older.dens + b.dens), 0.5f * (a.firm + end.firm)),
-                            new Vector4(0f, 0f, a.thin, end.thin), new Vector4(a.soot, end.soot, 0f, 0f), a.motion, end.motion);
+                            new Vector4(a.heat, end.heat, a.thin, end.thin), new Vector4(a.soot, end.soot, run.x, run.y), a.motion, end.motion);
                 }
                 prevOfChain[b.chain] = i;
             }
@@ -799,10 +844,20 @@ namespace RaymarchedPlumeTrails
                 float tipRadius = h.rTip * WidthK(now);
                 if (TrailDump.Collecting)
                     TrailDump.Segment("link", kv.Key, renderNodes[li].phase.ToString(), now - renderNodes[li].t, 0f, last.position, last.radius, tip, tipRadius, last.fade, 1f, 0.5f * (renderNodes[li].dens + h.dens));
+                Vector4 tipMotion = h.MotionAt(tipRadius, h.renderedTipRadius, frame);
+                Vector2 tipRun = Vector2.zero;
+                if (renderNodes[li].lift > 0f)
+                {
+                    tipRun = new Vector2(renderNodes[li].jet.SpeedAt(now - renderNodes[li].t), renderNodes[li].jet.speed);
+                    flowing = true;
+                    EvaluatedNode opening = new EvaluatedNode { position = tip, motion = tipMotion };
+                    CarryHistory(ref last, ref opening, tipRun, dt);
+                    tipMotion = opening.motion;
+                }
                 // A zero-length capsule shows the first emission as a sphere.
                 geometry.Add(last.position, last.radius, tip, tipRadius,
                     new Vector4(last.fade, 1f, 0.5f * (renderNodes[li].dens + h.dens), 0.5f * (last.firm + 1f)),
-                    new Vector4(0f, 0f, last.thin, 1f), new Vector4(last.soot, SootAt(renderNodes[li].kind, 0f), 0f, 0f), last.motion, h.MotionAt(tipRadius, h.renderedTipRadius, frame));
+                    new Vector4(last.heat, -renderNodes[li].fire, last.thin, 1f), new Vector4(last.soot, SootAt(renderNodes[li].kind, 0f), tipRun.x, tipRun.y), last.motion, tipMotion);
                 // The root runs from the nozzle to the emission point, about 100 m at speed: opened over all of it, the smoke showed only far behind the
                 // flame, as a thin point. With a flame it opens within three of its own radii; the glow of the hot gas keeps the whole root.
                 Vector3d[] root = h.pts;
@@ -930,6 +985,9 @@ namespace RaymarchedPlumeTrails
             mb.SetColor("_TrSunRaw", lookSunRaw);
             mb.SetVectorArray("_TrSunH", sunByHeight);
             mb.SetVector("_TrDusk", dusk);
+            // the pattern that runs with the smoke of a flame trench (FlowingLobes in the shader); x = 0: no such smoke, nothing is computed
+            float cycle = now / PadJet.FlowPeriod;
+            mb.SetVector("_TrFlow", new Vector4(flowing ? PadJet.FlowPeriod : 0f, cycle % 1f, Mathf.Floor(cycle) % 64f, Mathf.Floor(cycle + 0.5f) % 64f + 0.5f));
             mb.SetVector("_TrLook6", new Vector4(SmokeTuning.NewTrailFill, 0.5f, SmokeTuning.NewTrailLightSoft, SmokeTuning.NewTrailSoftDensity ? 1f : 0f));      // y: the noise moves the edge of the fill (no straight band)
             mb.SetVector("_TrLook5", new Vector4(SmokeTuning.NewTrailSilver, SmokeTuning.NewTrailDetail, 0f, SmokeTuning.NewTrailRoundLobes));
             // KSP does not expose one shared atmospheric LUT for all render setups.

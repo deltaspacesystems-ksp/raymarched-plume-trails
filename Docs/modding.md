@@ -48,12 +48,19 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 | `TrailSize<Kind>` | how large the trail of a kind starts |
 | `TrailSpread<Kind>` | how wide it grows, relative to a solid motor |
 | `TrailLife<Kind>` | how long it stays, relative to a solid motor |
+| `PadSmoke` | smoke and steam out of the flame trench of a launch pad, or over the ground where it has none; `False` leaves the pad its own smoke |
 | `EveCloudOcclusion` | EVE's raymarched clouds cover the smoke that is behind them (0 = the smoke is always laid over the clouds) |
 | `WaterfallHandoffWidth` | with Waterfall, the smoke leaves at least this share of the flame's width wide (0 = the nozzle's size) |
 | `TrailSoot<Kind>` | how dark it is where it leaves the engine (0 white .. 1 black) |
 | `TrailSootTime`, `TrailSootDarkness` | how fast the soot thins out (s), and how dark full soot is |
 
 `<Kind>` is `Solid`, `Kerolox`, `Hydrolox`, `Methalox`, `Hypergolic` or `Nuclear`.
+
+### Launch pads
+
+The trench is read from the pad itself: the emitters of the stock pads, or the module `PadSmoke` of a Kerbal Konstructs static (`smokeReceiverName` = the hole in
+the deck, `smokeEmittersNames` = the emitters, one direction for every opening). A Kerbal Konstructs pad without `PadSmoke` counts as flat ground.
+`KSP.log` names what was found (search for `[PlumeTrails] flame trench`).
 
 ## `RPT_ENGINE`: one engine, or a kind of engines
 

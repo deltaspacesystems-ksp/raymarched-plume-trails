@@ -386,16 +386,17 @@ namespace RaymarchedPlumeTrails
 
         private readonly Dictionary<PadExits.Pad, int> padKeys = new Dictionary<PadExits.Pad, int>();      // the first chain key of the openings of a pad
 
-        // the exhaust that falls into the flame trench of a pad comes out of its openings (PadJet)
+        // the exhaust that falls into the flame trench of a pad comes out of its openings (PadJet), the rest runs out over the ground
         private void EmitPad(List<EngineSample> samples)
         {
             PadExits.Search(vessel);
             float air = RelativeAirDensity(vessel);
             if (samples.Count == 0 || air < 0.05f) return;
+            float inTrenches = 0f;
             foreach (PadExits.Pad pad in PadExits.Pads)
             {
                 if (!pad.Usable) continue;
-                Transform frame = pad.fx.transform;
+                Transform frame = pad.frame;
                 Vector3 centre = frame.TransformPoint(pad.centre), up = FlightGlobals.getUpAxis(centre);
                 float thrust = 0f, caught = 0f, solid = 0f;
                 for (int i = 0; i < samples.Count; i++)
@@ -404,12 +405,13 @@ namespace RaymarchedPlumeTrails
                     float down = -Vector3.Dot(s.forward.normalized, up);
                     if (down < 0.5f) continue;
                     float height = Vector3.Dot(s.position - centre, up);
-                    float miss = Vector3.ProjectOnPlane(s.position + s.forward.normalized * (height / down) - centre, up).magnitude;
-                    float into = s.thrustKN * PadJet.Share(pad.opening, miss, 0.5f * s.nozzleDiameter, height);
+                    float miss = pad.Miss(Vector3.ProjectOnPlane(s.position + s.forward.normalized * (height / down) - centre, up));
+                    float into = s.thrustKN * PadJet.Share(pad.Opening, miss, 0.5f * s.nozzleDiameter, height);
                     thrust += s.thrustKN; caught += into;
                     if (s.isSolid) solid += into;
                 }
                 if (caught <= 0f) continue;
+                inTrenches += caught;
                 int exits = pad.at.Count;
                 bool thick = solid > 0.5f * caught;
                 float share = caught / thrust, speed = PadJet.ExitSpeed(caught, exits, pad.exitRadius), density = PadJet.Density(speed, share, thick);
@@ -426,12 +428,71 @@ namespace RaymarchedPlumeTrails
                     motion.jet = TrailJet.Make(pad.exitRadius, speed * pulse, 0f, air);
                     motion.push = 1f;
                     motion.life = PadJet.Life(thick); motion.lift = PadJet.Lift(thick); motion.every = PadJet.Interval(exits);
+                    motion.evaporation = PadJet.Evaporation(thick); motion.fire = PadJet.Fire(speed, share, thick);
                     CapsuleTrail.Instance.Push(first + i, vessel.mainBody, at, pad.exitRadius, density, false, pad.exitRadius, motion, PlumeKind.Solid,
                         CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
                     jetPts.Clear(); jetPts.Add(at);      // no root, only the link from the newest node to the opening
                     CapsuleTrail.Instance.TrySetHead(first + i, jetPts, pad.exitRadius, pad.exitRadius, density, Color.clear, pad.exitRadius, false);
                     EngineLights.Report(-1000000 - first - i, frame, at, new Color(1f, 0.55f, 0.25f), PadJet.LampRange(pad.exitRadius), PadJet.LampPower * density);
                 }
+            }
+            EmitGround(samples, inTrenches, air);
+        }
+
+        private double siteLatitude, siteLongitude;        // where this vessel last stood on a launch site
+        private bool hasSite;
+        private int groundKey = -1;                        // the first chain key of the jets along the ground
+        private float groundShown;                         // their density, eased
+        private const float SiteRadius = 150f, GroundReach = 250f;
+
+        // what misses the trench hits the ground under the rocket and spreads to all sides (PadJet.Spokes), on launch sites only
+        private void EmitGround(List<EngineSample> samples, float inTrenches, float air)
+        {
+            CelestialBody world = vessel.mainBody;
+            if (vessel.situation == Vessel.Situations.PRELAUNCH || !string.IsNullOrEmpty(vessel.landedAt))
+            {
+                siteLatitude = vessel.latitude; siteLongitude = vessel.longitude; hasSite = true;
+            }
+            if (!hasSite) return;
+            float thrust = 0f, solid = 0f, area = 0f;
+            Vector3 at = Vector3.zero, along = Vector3.zero, up = vessel.upAxis;
+            for (int i = 0; i < samples.Count; i++)
+            {
+                EngineSample s = samples[i];
+                if (-Vector3.Dot(s.forward.normalized, up) < 0.5f) continue;
+                thrust += s.thrustKN; if (s.isSolid) solid += s.thrustKN;
+                at += s.position * s.thrustKN; along += s.forward.normalized * s.thrustKN;
+                area += 0.25f * s.nozzleDiameter * s.nozzleDiameter;
+            }
+            float left = thrust - inTrenches;
+            if (left <= 1f) return;
+            at /= thrust; along = along.normalized;
+            Vector3 site = world.GetWorldSurfacePosition(siteLatitude, siteLongitude, vessel.altitude);
+            if (Vector3.ProjectOnPlane(at - site, up).magnitude > SiteRadius) return;
+            float distance = SurfaceProbe.Along(at, along, GroundReach);
+            if (distance < 0f) return;
+
+            bool thick = solid > 0.5f * thrust;
+            float radius = PadJet.GroundRadius(Mathf.Sqrt(area), distance), speed = PadJet.GroundSpeed(left, radius);
+            float density = groundShown = PadJet.GroundEase(groundShown, PadJet.GroundDensity(speed, thick), TimeWarp.fixedDeltaTime);
+            if (speed < PadJet.LeastSpeed || density < PadJet.GroundTrace) return;      // the chains time out
+            if (groundKey < 0) { groundKey = nextTrailKey; nextTrailKey += PadJet.Spokes; }
+            PadExits.HideDust(at + along * distance);
+            Vector3 ground = at + along * distance + up * (0.3f * radius);
+            Vector3 north = Vector3.ProjectOnPlane(world.bodyTransform.up, up).normalized, east = Vector3.Cross(up, north);
+            for (int i = 0; i < PadJet.Spokes; i++)
+            {
+                float side, rise, pulse, angle = (i + 0.3f) * 2f * Mathf.PI / PadJet.Spokes;
+                PadJet.Sway(Time.time, i + 16, out side, out rise, out pulse);
+                Vector3 outward = north * Mathf.Cos(angle) + east * Mathf.Sin(angle);
+                CapsuleTrail.TrailMotion motion = default(CapsuleTrail.TrailMotion);
+                motion.direction = outward + Vector3.Cross(up, outward) * side;
+                motion.jet = TrailJet.Make(radius, speed * pulse, 0f, air); motion.jet.mixingLoss = PadJet.GroundMixing;
+                motion.push = 1f;
+                motion.life = PadJet.Life(thick); motion.lift = PadJet.GroundLift(thick); motion.every = PadJet.GroundInterval; motion.evaporation = PadJet.Evaporation(thick);
+                CapsuleTrail.Instance.Push(groundKey + i, world, ground, radius, density, false, radius, motion, PlumeKind.Solid, CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
+                jetPts.Clear(); jetPts.Add(ground);
+                CapsuleTrail.Instance.TrySetHead(groundKey + i, jetPts, radius, radius, density, Color.clear, radius, false);
             }
         }
 
@@ -701,11 +762,10 @@ namespace RaymarchedPlumeTrails
         {
             Vector3 release = airVelocity + nozzleForward * exhaustSpeed;
             bool backwards = Vector3.Dot(release, nozzleForward) > 0f;
-            CapsuleTrail.TrailMotion motion;
+            CapsuleTrail.TrailMotion motion = default(CapsuleTrail.TrailMotion);
             motion.direction = backwards ? release.normalized : nozzleForward;
             motion.jet = TrailJet.Make(Mathf.Clamp(nozzleRadius, 0.2f, 8f), backwards ? release.magnitude : 0f, startDistance, relativeAir);
             motion.push = backwards ? push : 0f;
-            motion.window = motion.enclose = motion.life = motion.lift = motion.every = 0f;
             return motion;
         }
 

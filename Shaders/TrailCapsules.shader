@@ -31,7 +31,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
         //   + 1  B      xyz = the second end, w = its radius
         //   + 2  M      (fade at A, fade at B, density, firmness of the edge)
         //   + 3  H      (heat at A, heat at B, density multiplier at A, at B)      heat: the hot exhaust next to the nozzle
-        //   + 4  K      (soot at A, soot at B, -, -)                                   soot: 0 = white smoke, 1 = black (what the engine type leaves)
+        //   + 4  K      (soot at A, soot at B, speed at A, at B)                            soot: 0 = white smoke, 1 = black (what the engine type leaves)
         #define TR_SEG_STRIDE 5
 
         // Enumerate the intersected blocks in the same order as the full scan.
@@ -304,6 +304,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _TrQuality;                    // view budget, near/full sun samples, lighting reuse interval
             float _TrLightReuseT;                  // the light of a sample may be reused only once the ray lets through less than this (above 1 = reuse always)
             float4 _TrNoiseMip;                    // x = sharpening of the noise mip (0 = off: always the finest level), y = texels of the noise volume per side, z = the coarsest mip
+            float4 _TrFlow;                        // the pattern of the smoke travels with a standing jet (the speeds in K): x = the period (s, 0 = no such jet), y = phase 0..1, z, w = the numbers of the two cycles
             float _TrLod;                          // level of detail of the march: 0 = off, 1 = the step grows and the detail drops with the distance from the camera
             float _TrCostView;
             float _TrLightRayCulling;
@@ -382,9 +383,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             // where the material at a point was ONE FRAME AGO relative to now (the radius of the capsules grows: the point moved outward with it), for the motion vectors of the
             // temporal upscaling; set by Profile, read right after the main density call
             static float3 gPrevDisp;
+            static float3 gFlow;                   // how fast the smoke runs along its jet at the point (m/s), set by Profile
             static float gFirm;                    // how crisp the smoke at the point is (1; less where the wind has pulled it apart), set by Profile
             static float gHeat;                    // the heat at the point (the hot exhaust next to the nozzle glows), set by Profile like gPrevDisp
             static float gSoot;                    // the soot at the point (0 = white smoke, 1 = black), set by Profile like gHeat
+            static float gLobe;                    // the cauliflower noise at the point, set by Density: the tongues of the fire of a flame trench
             float _TrSootDark;                     // how dark full soot is: the smoke keeps 1 - this of its light (SmokeTuning.TrailSootDarkness)
 
             bool LightRayTouchesBlock(float3 offset, float3 direction, float reach, float radiusSquared)
@@ -451,7 +454,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float Profile(float3 p, uint2 blockMask, bool viewRay, float axisMotionWeight, out float radius, out float dmul, out float gap, out float samplingRadius)
             {
                 float prof = 0.0, sumW = 0.0, sumWr = 0.0, sumP = 0.0;
-                float3 sumWd = float3(0.0, 0.0, 0.0);
+                float3 sumWd = float3(0.0, 0.0, 0.0), sumWv = float3(0.0, 0.0, 0.0);
+                gFlow = float3(0.0, 0.0, 0.0);
                 gPrevDisp = float3(0.0, 0.0, 0.0);
                 gHeat = 0.0; gSoot = 0.0;
                 float sumWh = 0.0, sumWf = 0.0, sumWs = 0.0;
@@ -567,6 +571,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                                 float3 axisShift = lerp(ma.xyz, mb.xyz, h) * axisMotionWeight;
                                 sumWd += w * (axisShift + q * (radiusRatio - 1.0));
                             }
+                            [branch] if (_TrFlow.x > 0.0)
+                            {
+                                float2 speeds = _TrSeg[s * TR_SEG_STRIDE + 4].zw;
+                                sumWv -= w * lerp(speeds.x, speeds.y, h) * ab / sqrt(max(l2, 1e-6));      // A is the older end: the smoke runs from B to A
+                            }
                             if (viewRay)
                             {
                                 float4 K = _TrSeg[s * TR_SEG_STRIDE + 4];
@@ -579,7 +588,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 radius = sumW > 0.0 ? sumWr / sumW : radius;
                 if (viewRay && sumW > 0.0) { gPrevDisp = sumWd / sumW; gHeat = sumWh / sumW; gSoot = sumWs / sumW; }
                 dmul = sumP > 0.0 ? sumW / sumP : 0.0;
-                if (sumW > 0.0) gFirm = sumWf / sumW;
+                if (sumW > 0.0) { gFirm = sumWf / sumW; gFlow = sumWv / sumW; }
                 return prof;
             }
 
@@ -604,13 +613,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 return lerp(Nz1(p * lo, NoiseMip(lo, foot)), Nz1(p * lo * 2.0, NoiseMip(lo * 2.0, foot)), bl);
             }
 
-            float Density(float3 p, uint2 blockMask, out float prof, out float radius, out float noiseProf, out float gap, out float samplingRadius, bool lite, bool viewRay, float axisMotionWeight, float foot)
+            // the three noises of the smoke at a point: x = the erosion, y = the billows, z = the cauliflower
+            float3 Lobes(float3 p, float radius, float foot, bool lite)
             {
-                float dmul;
-                prof = Profile(p, blockMask, viewRay, axisMotionWeight, radius, dmul, gap, samplingRadius);
-                noiseProf = 0.0;
-                if (prof <= 0.0) return 0.0;
-                if (_TrCostView > 0.5) gNoiseEvaluations++;
                 float n = ErodeNoise(p, radius, foot);
                 // the billows: a slow noise moves the edge of the shape by a good part of the radius (big lobes, not only fine grain)
                 float fb = _TrLook.w * 80.0 / max(radius, 0.2) * _TrLook3.z;
@@ -618,10 +623,40 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float bn = 0.5;
                 [branch] if (_TrLook3.y > 0.0)
                     bn = lerp(Nz1(p * lob + 7.7, NoiseMip(lob, foot)), Nz1(p * lob * 2.0 + 7.7, NoiseMip(lob * 2.0, foot)), frac(lgb));
-// the cauliflower: a second, smaller scale of lobes on top of the big ones, stronger toward the rim (the core stays solid)
+                // the cauliflower: a second, smaller scale of lobes on top of the big ones, stronger toward the rim (the core stays solid)
                 float bn2 = 0.5;
                 [branch] if (!lite && _TrLook5.y > 0.0)
                     bn2 = lerp(Nz1(p * lob * 3.1 + 13.3, NoiseMip(lob * 3.1, foot)), Nz1(p * lob * 6.2 + 13.3, NoiseMip(lob * 6.2, foot)), frac(lgb));
+                return float3(n, bn, bn2);
+            }
+
+            // A STANDING JET (the flame trench of a pad): its shape stays where it is, so with a pattern fixed in the world the smoke looked frozen. Here the pattern
+            // runs with the smoke. Carried on for ever it would be drawn out into threads (the jet slows down on its way), so there are two of them, each carried for one
+            // period and starting anew somewhere else in the noise while it is faded out. Slow smoke keeps the fixed pattern, as in every trail.
+            float3 FlowingLobes(float3 p, float radius, float foot, bool lite, float3 fixedLobes, float share)
+            {
+                float2 phase = float2(_TrFlow.y, frac(_TrFlow.y + 0.5));
+                float a = 1.0 - abs(2.0 * phase.x - 1.0), b = 1.0 - a;
+                float3 jump = float3(37.3, 71.9, 53.7);
+                float3 la = Lobes(p - gFlow * (_TrFlow.x * (phase.x - 0.5)) + jump * _TrFlow.z, radius, foot, lite);
+                float3 lb = Lobes(p - gFlow * (_TrFlow.x * (phase.y - 0.5)) + jump * _TrFlow.w, radius, foot, lite);
+                float3 mixed = 0.5 + (la * a + lb * b - 0.5) / sqrt(a * a + b * b);      // the mean of two patterns is flatter than one: the contrast is given back
+                return lerp(fixedLobes, mixed, share);
+            }
+
+            float Density(float3 p, uint2 blockMask, out float prof, out float radius, out float noiseProf, out float gap, out float samplingRadius, bool lite, bool viewRay, float axisMotionWeight, float foot)
+            {
+                float dmul;
+                prof = Profile(p, blockMask, viewRay, axisMotionWeight, radius, dmul, gap, samplingRadius);
+                noiseProf = 0.0;
+                if (prof <= 0.0) return 0.0;
+                if (_TrCostView > 0.5) gNoiseEvaluations++;
+                float flowShare = _TrFlow.x > 0.0 ? smoothstep(3.0, 9.0, length(gFlow)) : 0.0;
+                float3 lobes = float3(0.5, 0.5, 0.5);
+                [branch] if (flowShare < 1.0) lobes = Lobes(p, radius, foot, lite);
+                [branch] if (flowShare > 0.0) lobes = FlowingLobes(p, radius, foot, lite, lobes, flowShare);
+                float n = lobes.x, bn = lobes.y, bn2 = lobes.z;
+                gLobe = bn2;
                 // young, thin smoke is a smooth column: the lobes grow with the radius (otherwise a thread of radius 5 m is a string of beads)
                 float young = smoothstep(0.0, 18.0, radius);
                 float shape = saturate(prof + (bn - 0.5) * _TrLook3.y * young + (bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof) - 0.06);
@@ -853,6 +888,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     float3 pdisp = gPrevDisp;
                     float heat = gHeat;
                     float soot = gSoot;
+                    float lobe = gLobe;
                     // the step: 0.075 of the radius here + 0.002 of the distance (the longer the further, like the trail renderer of KSA), longer by up to 2x while the ray is
                     // nearly opaque (what lies behind barely shows); the level of detail slider raises the distance share
                     float stepDistanceScale = 0.002 * (1.0 + _TrLod);
@@ -1023,11 +1059,19 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         float a = 1.0 - stepT;
                         // THE HOT EXHAUST GLOWS: next to the nozzle the gas is still hot (a light of its own, not lit), orange fading into the grey smoke;
                         // the heat is squared so the glow dies quickly, and the hottest part is a little whiter
-                        float h2 = heat * heat;
+                        float h2 = heat * heat, sunless = 0.35;
                         float3 glow = _TrGlowCol.rgb * float3(1.0, 0.72, 0.5) * h2;         // pulled toward orange: the flame colour alone read as a yellow lamp
+                        // negative heat = the fire that a flame trench of a pad throws out: it has a colour of its own and breaks up into tongues at its end (the air
+                        // cools it unevenly), and it burns even with the glow at the nozzle switched off
+                        [branch] if (heat < 0.0)
+                        {
+                            float hot = saturate(0.7 - 1.1 * heat - 1.7 * lobe) * saturate(-6.0 * heat);
+                            h2 = smoothstep(0.0, 0.5, hot); sunless = 0.95;
+                            glow = lerp(float3(1.3, 0.16, 0.01), float3(3.6, 1.0, 0.12), hot * hot) * h2;
+                        }
                         // hot gas scatters little sunlight (it is a thin, glowing gas, not yet soot and droplets): the glow takes over, the colour stays orange
                         // SOOT absorbs: the dark smoke of a fuel-rich engine returns less of the light that reaches it (the glow of the hot gas is its own light)
-                        float3 dL = T * a * (lit * (1.0 - 0.35 * h2) * (1.0 - _TrSootDark * saturate(soot)) + glow);      // 0.85 left the hot gas next to the nozzle nearly black where its glow is weak
+                        float3 dL = T * a * (lit * (1.0 - sunless * h2) * (1.0 - _TrSootDark * saturate(soot)) + glow);      // 0.85 left the hot gas next to the nozzle nearly black where its glow is weak
                         L += dL;
                         float wgt = T * a;
                         distAcc += tt * wgt; distW += wgt; dispAcc += wgt * pdisp;
