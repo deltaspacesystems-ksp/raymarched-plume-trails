@@ -687,8 +687,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float2 phase = float2(_TrFlow.y, frac(_TrFlow.y + 0.5));
                 float a = 1.0 - abs(2.0 * phase.x - 1.0), b = 1.0 - a;
                 float3 jump = float3(37.3, 71.9, 53.7);
-                float3 la = Lobes(p - gFlow * (_TrFlow.x * (phase.x - 0.5)) + jump * _TrFlow.z, radius, foot, lite);
-                float3 lb = Lobes(p - gFlow * (_TrFlow.x * (phase.y - 0.5)) + jump * _TrFlow.w, radius, foot, lite);
+                // no further than a lobe or two in one cycle: where the jet is thin and slows down fast, a longer way squeezed the pattern into stripes across it
+                float3 way = gFlow * _TrFlow.x;
+                way *= min(1.0, 1.2 * radius / length(way));
+                float3 la = Lobes(p - way * (phase.x - 0.5) + jump * _TrFlow.z, radius, foot, lite);
+                float3 lb = Lobes(p - way * (phase.y - 0.5) + jump * _TrFlow.w, radius, foot, lite);
                 float3 mixed = 0.5 + (la * a + lb * b - 0.5) / sqrt(a * a + b * b);      // the mean of two patterns is flatter than one: the contrast is given back
                 return lerp(fixedLobes, mixed, share);
             }

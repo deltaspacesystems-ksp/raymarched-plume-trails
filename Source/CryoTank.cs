@@ -10,13 +10,14 @@ namespace RaymarchedPlumeTrails
     // engines (laws and looks in CryoLaw). Given to the parts of Starship by Patches/cryo.cfg; Docs/modding.md tells how to give it to others.
     public class ModuleRPTCryo : PartModule
     {
-        // the tanks inside the part, "resource bottom top; ...", as shares of the height between its two ends (the attach nodes "bottom" and "top")
+        // the tanks inside the part, "resource bottom top; ...", as shares of the height between its two ends (the attach nodes "bottom" and "top"); "a|b" = whichever
+        // of the two it holds
         [KSPField] public string tanks = "";
-        [KSPField] public string vents = "";             // transforms the vapour leaves by, forward = outwards; none = one at the top of every tank
+        [KSPField] public string vents = "";             // transforms the vapour leaves by, forward = outwards (of many the four farthest apart); none = one at the top of every tank
         [KSPField] public string bare = "";              // regular expression: meshes (or a parent's name) that get no rime
         [KSPField] public float radius = 0f;             // of the tank, m; 0 = measured
 
-        private class Tank { public string resource; public float bottom, top; public CryoLaw.Frost frost; }
+        private class Tank { public string[] resources; public float bottom, top; public CryoLaw.Frost frost; }
         private struct Outlet { public Transform at; public Vector3 place, way; public int tank; }
 
         private const float StepTime = 0.1f;
@@ -27,9 +28,10 @@ namespace RaymarchedPlumeTrails
         private readonly List<GameObject> shells = new List<GameObject>();
         private readonly Dictionary<int, float> lastPuff = new Dictionary<int, float>();
         private readonly Vector4[] bands = new Vector4[MostTanks];
+        private Regex without;
         private float low, high, waited, seed;
         private double then;
-        private bool ready, rolledOut, dressed;
+        private bool ready, measured, rolledOut, dressed, feeds;
 
         public override void OnStart(StartState state)
         {
@@ -42,12 +44,11 @@ namespace RaymarchedPlumeTrails
                     Debug.LogWarning("[PlumeTrails] ModuleRPTCryo of " + part.partInfo.name + ": '" + entry.Trim() + "' is not 'resource bottom top' (" + MostTanks + " tanks at most)");
                     continue;
                 }
-                inside.Add(new Tank { resource = word[0], bottom = from, top = to });
+                inside.Add(new Tank { resources = word[0].Split('|'), bottom = from, top = to });
             }
             if (inside.Count == 0) return;
+            if (bare.Length > 0) try { without = new Regex(bare, RegexOptions.IgnoreCase); } catch (ArgumentException e) { Debug.LogWarning("[PlumeTrails] ModuleRPTCryo of " + part.partInfo.name + ": bare = " + e.Message); }
             seed = (part.craftID % 97u) * 0.37f;
-            Measure();
-            FindOutlets();
             rolledOut = vessel.situation == Vessel.Situations.PRELAUNCH;
             then = Planetarium.GetUniversalTime();
             ready = true;
@@ -57,8 +58,12 @@ namespace RaymarchedPlumeTrails
 
         private float Fill(Tank t)
         {
-            PartResource r = part.Resources.Get(t.resource);
-            return r != null && r.maxAmount > 0.0 ? (float)(r.amount / r.maxAmount) : 0f;
+            foreach (string name in t.resources)
+            {
+                PartResource r = part.Resources.Get(name);
+                if (r != null && r.maxAmount > 0.0) return (float)(r.amount / r.maxAmount);
+            }
+            return 0f;
         }
 
         private float Moist() { return CryoLaw.Moist((float)(vessel.atmDensity / 1.225), vessel.mainBody.ocean); }
@@ -72,49 +77,79 @@ namespace RaymarchedPlumeTrails
             return b;
         }
 
+        private bool Bare(Transform t)
+        {
+            for (; without != null && t != null && t != part.transform; t = t.parent) if (without.IsMatch(t.name)) return true;
+            return false;
+        }
+
+        // the ends by their usual names: a NODE block of a part's config keeps the prefix that node_stack_top loses
+        private AttachNode End(string name) { return part.FindAttachNode(name) ?? part.FindAttachNode("node_" + name) ?? part.FindAttachNode("node_stack_" + name); }
+
+        // the hull is the mesh that holds the largest upright cylinder
         private void Measure()
         {
-            Bounds largest = new Bounds();
+            Bounds hull = new Bounds(); float largest = 0f;
             foreach (MeshFilter f in part.FindModelComponents<MeshFilter>())
             {
                 Renderer r = f.GetComponent<Renderer>();
-                if (r == null || f.sharedMesh == null || !f.gameObject.activeInHierarchy) continue;
+                if (r == null || f.sharedMesh == null || !f.gameObject.activeInHierarchy || Bare(f.transform)) continue;
                 Bounds b = InPart(part.transform, r, f.sharedMesh.bounds);
-                if (b.size.x * b.size.y * b.size.z > largest.size.x * largest.size.y * largest.size.z) largest = b;
+                float wide = Mathf.Min(b.extents.x, b.extents.z), holds = wide * wide * b.size.y;
+                if (holds > largest) { largest = holds; hull = b; }
             }
-            AttachNode top = part.FindAttachNode("top"), bottom = part.FindAttachNode("bottom");
-            low = bottom != null ? bottom.position.y : largest.min.y; high = top != null ? top.position.y : largest.max.y;
-            if (high - low < 0.2f) { low = largest.min.y; high = largest.max.y; }
-            if (radius <= 0f) radius = Mathf.Max(Mathf.Min(largest.extents.x, largest.extents.z), 0.3f);
+            AttachNode top = End("top"), bottom = End("bottom");
+            low = bottom != null ? bottom.position.y : hull.min.y; high = top != null ? top.position.y : hull.max.y;
+            if (high - low < 0.2f) { low = hull.min.y; high = hull.max.y; }
+            if (radius <= 0f) radius = Mathf.Max(Mathf.Min(hull.extents.x, hull.extents.z), 0.3f);
+            measured = true;
         }
 
         private void FindOutlets()
         {
+            List<Outlet> all = new List<Outlet>();
             foreach (string name in vents.Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
-                foreach (Transform t in part.FindModelTransforms(name)) outlets.Add(new Outlet { at = t, tank = outlets.Count % inside.Count });
-            if (outlets.Count == 0)
-                for (int i = 0; i < inside.Count; i++)
+                foreach (Transform t in part.FindModelTransforms(name))
                 {
-                    Vector3 side = Quaternion.Euler(0f, 137f * i + 40f, 0f) * Vector3.forward;
-                    outlets.Add(new Outlet { place = Place(inside[i], 0.95f) + side * radius, way = side, tank = i });
+                    if (!t.gameObject.activeInHierarchy) continue;
+                    Outlet o = new Outlet { at = t, place = part.transform.InverseTransformPoint(t.position) };
+                    float nearest = float.MaxValue;
+                    for (int i = 0; i < inside.Count; i++)
+                    {
+                        float off = Mathf.Max(Place(inside[i], 0f).y - o.place.y, o.place.y - Place(inside[i], 1f).y);
+                        if (off < nearest) { nearest = off; o.tank = i; }
+                    }
+                    all.Add(o);
                 }
-            if (outlets.Count > 4) outlets.RemoveRange(4, outlets.Count - 4);      // shortcut: the first four; more puffs than ColdVapour holds only push out others
+            // a booster has a ring of twenty: four of them, each as far as it can be from the others
+            while (all.Count > 0 && outlets.Count < 4)
+            {
+                int best = 0; float farthest = -1f;
+                for (int i = 0; i < all.Count && outlets.Count > 0; i++)
+                {
+                    float near = float.MaxValue;
+                    foreach (Outlet o in outlets) near = Mathf.Min(near, (o.place - all[i].place).sqrMagnitude);
+                    if (near > farthest) { farthest = near; best = i; }
+                }
+                outlets.Add(all[best]); all.RemoveAt(best);
+            }
+            for (int i = 0; i < inside.Count && vents.Length == 0; i++)
+            {
+                Vector3 side = Quaternion.Euler(0f, 137f * i + 40f, 0f) * Vector3.forward;
+                outlets.Add(new Outlet { place = Place(inside[i], 0.95f) + side * radius, way = side, tank = i });
+            }
         }
 
         // a second renderer with the same mesh over every opaque one that reaches into a tank
         private void Dress()
         {
             dressed = true;
-            Regex skip = null;
-            if (bare.Length > 0) try { skip = new Regex(bare, RegexOptions.IgnoreCase); } catch (ArgumentException e) { Debug.LogWarning("[PlumeTrails] ModuleRPTCryo of " + part.partInfo.name + ": bare = " + e.Message); bare = ""; }
             foreach (MeshFilter f in part.FindModelComponents<MeshFilter>())
             {
                 MeshRenderer own = f.GetComponent<MeshRenderer>();
-                if (own == null || !own.enabled || f.sharedMesh == null || own.sharedMaterial == null || own.sharedMaterial.renderQueue > 2500) continue;
-                bool leave = false;
-                for (Transform t = f.transform; skip != null && t != null && t != part.transform && !leave; t = t.parent) leave = skip.IsMatch(t.name);
-                if (leave) continue;
+                if (own == null || !own.enabled || f.sharedMesh == null || own.sharedMaterial == null || own.sharedMaterial.renderQueue > 2500 || Bare(f.transform)) continue;
                 Bounds b = InPart(part.transform, own, f.sharedMesh.bounds); bool reaches = false;
+                if (Mathf.Max(b.max.x, -b.min.x, Mathf.Max(b.max.z, -b.min.z)) < 0.9f * radius) continue;      // inside the hull
                 foreach (Tank tank in inside) reaches |= b.max.y > Place(tank, 0f).y && b.min.y < Place(tank, 1f).y;
                 if (!reaches) continue;
                 GameObject shell = new GameObject("PlumeTrails.Rime") { layer = f.gameObject.layer };
@@ -146,6 +181,7 @@ namespace RaymarchedPlumeTrails
             if (waited < StepTime) return;
             waited = 0f;
             double now = Planetarium.GetUniversalTime(); float dt = Mathf.Clamp((float)(now - then), 0f, 600f); then = now;
+            if (!measured) { Measure(); FindOutlets(); }      // not in OnStart: by now the part switches have hidden what this part goes without
             bool firing = EngineClusterUtils.Firing(vessel); float moist = Moist(), most = 0f;
             // rolled out with full tanks it has been standing for a while (the vessel knows no air yet in OnStart)
             if (rolledOut && moist > 0f)
@@ -183,20 +219,22 @@ namespace RaymarchedPlumeTrails
             for (int i = 0; i < outlets.Count; i++)
             {
                 Outlet o = outlets[i];
-                if (Fill(inside[o.tank]) < 0.05f || (o.at != null && !o.at.gameObject.activeInHierarchy) || !Due(100 + i, CryoLaw.Vent(radius).every)) continue;
+                if (Fill(inside[o.tank]) < 0.05f || !Due(100 + i, CryoLaw.Vent(radius).every)) continue;
                 Puff(o.at != null ? part.transform.InverseTransformPoint(o.at.position) : o.place, o.at != null ? o.at.forward : part.transform.TransformDirection(o.way),
                     CryoLaw.Vent(radius), moist * CryoLaw.Open(Time.time + 9f * seed, i), up);
             }
             float chill = moist * CryoLaw.Chill(held);
-            if (chill <= 0f || !Lowest(up)) return;
+            if (chill <= 0f) return;
+            if (Due(200, 2f)) feeds = Feeds(up);
+            if (!feeds) return;
             Vector3 under = part.transform.TransformPoint(new Vector3(0f, low, 0f));
             float drop = SurfaceProbe.Along(under, -up, 150f);
             if (drop < 0f) return;
             Vector3 ground = under - up * (drop - 0.4f * radius);
-            if (Due(200, CryoLaw.Column(radius).every) && drop > 2f * radius) ColdVapour.Emit(vessel.mainBody, under, Vector3.zero, CryoLaw.Column(radius), chill, drop);
+            if (Due(201, CryoLaw.Column(radius).every) && drop > 2f * radius) ColdVapour.Emit(vessel.mainBody, under, Vector3.zero, CryoLaw.Column(radius), chill, drop);
             Vector3 side = Vector3.Cross(up, vessel.mainBody.bodyTransform.up).normalized;
             for (int i = 0; i < CryoLaw.Pools; i++)
-                if (Due(201 + i, CryoLaw.Pool(radius).every)) ColdVapour.Emit(vessel.mainBody, ground, Quaternion.AngleAxis(CryoLaw.PoolAngle(Time.time, i) * Mathf.Rad2Deg, up) * side, CryoLaw.Pool(radius), chill, 0.4f * radius);
+                if (Due(202 + i, CryoLaw.Pool(radius).every)) ColdVapour.Emit(vessel.mainBody, ground, Quaternion.AngleAxis(CryoLaw.PoolAngle(Time.time, i) * Mathf.Rad2Deg, up) * side, CryoLaw.Pool(radius), chill, 0.4f * radius);
         }
 
         private void Puff(Vector3 place, Vector3 way, CryoLaw.Vapour law, float density, Vector3 up)
@@ -214,13 +252,18 @@ namespace RaymarchedPlumeTrails
             return true;
         }
 
-        // the engines under the rocket are fed by the lowest of its cold tanks
-        private bool Lowest(Vector3 up)
+        // engines stand under it, and no other cold tank between them (a storage tank beside the pad has none)
+        private bool Feeds(Vector3 up)
         {
-            float own = Vector3.Dot(part.transform.position, up);
-            foreach (ModuleRPTCryo other in vessel.FindPartModulesImplementing<ModuleRPTCryo>())
-                if (other != this && Vector3.Dot(other.part.transform.position, up) < own - 0.1f) return false;
+            float under = Height(this, up); bool engines = false;
+            // by their nozzles: the origin of a part can lie metres outside its model
+            foreach (ModuleEngines e in vessel.FindPartModulesImplementing<ModuleEngines>())
+                if (e.part != part && e.thrustTransforms.Count > 0) engines |= Vector3.Dot(e.thrustTransforms[0].position, up) < under + radius && Beside(e.thrustTransforms[0].position);
+            if (!engines) return false;
+            foreach (ModuleRPTCryo other in vessel.FindPartModulesImplementing<ModuleRPTCryo>()) if (other != this && other.measured && Height(other, up) < under - 0.1f && Beside(other.part.transform.position)) return false;
             return true;
         }
+        private static float Height(ModuleRPTCryo tank, Vector3 up) { return Vector3.Dot(tank.part.transform.TransformPoint(new Vector3(0f, tank.low, 0f)), up); }
+        private bool Beside(Vector3 other) { return Vector3.ProjectOnPlane(other - part.transform.position, part.transform.up).magnitude < 1.5f * radius; }
     }
 }

@@ -1,11 +1,11 @@
-// RIME ON A TANK OF COLD PROPELLANT, laid over the part's own meshes (a second renderer with the same mesh, CryoVessel.cs). It reaches as high as the propellant does:
+// RIME ON A TANK OF COLD PROPELLANT, laid over the part's own meshes (a second renderer with the same mesh, CryoTank.cs). It reaches as high as the propellant does:
 // the metal above it is warm. Everything is worked out in metres of the part's own frame, so it is the same grain on every mesh and does not swim when the world moves.
 Shader "RaymarchedPlumeTrails/CryoFrost"
 {
     SubShader
     {
         Tags { "Queue" = "Geometry+450" "RenderType" = "Opaque" "IgnoreProjector" = "True" }
-        Offset -1, -1
+        Offset 0, -4                   // no slope factor: from afar it would come through the heat shield, whose tiles stand 3 cm off the hull
         CGPROGRAM
         // a decal: lit like the hull (sun, sky, shadows, lamps) and blended over it, in the forward and in the deferred path
         #pragma surface surf Lambert vertex:vert decal:blend

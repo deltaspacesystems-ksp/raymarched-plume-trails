@@ -41,6 +41,8 @@ namespace RaymarchedPlumeTrails
             public float DepthAt(float age) { return age >= life ? 0f : depth * (float)Math.Exp(-age / dry) * (1f - age / life); }
         }
         public const float Wind = 2.5f;                                   // m/s: the game has no wind; without any the vapour would hang where it came out
+        // m: how far the gusts have carried a puff off its line, along the wind (0), across it (1) and up (2); those that left one after another go together
+        public static float Wander(float born, float age, int way) { return (way == 2 ? 0.35f : 0.8f) * age * Wave(born * 0.25f, 411 + way); }
 
         // the vents let the gas out in long uneven puffs: 0 = shut, 1 = open
         public static float Open(float time, int vent)
@@ -48,7 +50,7 @@ namespace RaymarchedPlumeTrails
             float x = (Wave(time * 0.16f, vent * 7 + 11) + 0.35f * Wave(time * 0.9f, vent * 7 + 12) + 0.35f) / 0.5f;
             return Math.Max(0f, Math.Min(x, 1f));
         }
-        public static Vapour Vent(float tankRadius) { return new Vapour { radius = 0.12f * tankRadius, speed = 60f, spread = 0.22f, fall = 1.1f, life = 14f, dry = 5f, every = 0.7f, depth = 4.5f }; }
+        public static Vapour Vent(float tankRadius) { return new Vapour { radius = 0.12f * tankRadius, speed = 60f, spread = 0.35f, fall = 1.1f, life = 14f, dry = 5f, every = 0.7f, depth = 4.5f }; }
 
         // the air at the cold wall runs down it in wisps that wander round the tank
         public static Vapour Wisp(float tankRadius) { return new Vapour { radius = 0.3f * tankRadius + 0.3f, spread = 0.1f, fall = 3f, life = 9f, dry = 4f, every = 1.5f, depth = 1.6f }; }
