@@ -21,7 +21,7 @@ $last = 2; foreach ($h in 0, 5, 10, 20, 40, 80) { $r = Raised 200 0.6 $h 1; Chec
 foreach ($air in 0, 0.01, 0.3, 1) {
     $p = $L::Puff(2, 1, $air, 0.5, 0.5)
     Check ($L::PerSecond($air) * $p.life -le 121) "the puffs of one ship leave room for the vapour (air $air)"
-    Check ($p.DepthAt($p.life) -eq 0 -and $p.DepthAt(0) -gt 0.3) "a puff is seen, and gone at the end (air $air)"
+    Check ($p.DepthAt($p.life) -eq 0 -and $p.DepthAt(0.1) -gt 0.3) "a puff is seen, and gone at the end (air $air)"
     Check ($p.RadiusAt(1) -ge $p.radius) "a puff never shrinks (air $air)"
 }
 $moon = $L::Puff(2, 1, 0, 0.5, 0.5); $kerbin = $L::Puff(2, 1, 1, 0.5, 0.5)

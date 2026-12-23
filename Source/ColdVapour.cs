@@ -63,14 +63,10 @@ namespace RaymarchedPlumeTrails
                 if (i >= puffs.Count) { place[i] = along[i] = seeds[i] = Vector4.zero; continue; }
                 Puff p = puffs[i];
                 float age = now - p.born, radius = p.law.RadiusAt(age);
-                Vector3 up = ((Vector3)p.at).normalized, across = Vector3.Cross(up, p.wind).normalized;
-                Vector3 drift = p.jet * p.law.Way(age) + p.wind * (age + CryoLaw.Wander(p.born, age, 0) / CryoLaw.Wind) + across * CryoLaw.Wander(p.born, age, 1);
-                float rise = CryoLaw.Wander(p.born, age, 2) * p.air;
-                float falls = p.law.fall * age - rise, sunk = Mathf.Min(falls, Mathf.Max(p.drop - 0.35f * radius, 0f));
+                Vector3 front = Drift(p, p.born, age, radius), end = Drift(p, p.born + p.law.every, p.law.Tail(age), radius), half = 0.5f * (front - end);
                 Quaternion toWorld = p.body.bodyTransform.rotation;
-                Vector3 at = (Vector3)(p.body.position + CapsuleTrail.Rot(p.body) * p.at) + toWorld * (drift - up * sunk);      // doubles: a planet can be 6000 km wide
-                Vector3 run = p.jet * p.law.Jet.SpeedAt(age) + p.wind - up * (sunk < falls ? 0f : p.law.fall);
-                Vector3 half = toWorld * run.normalized * p.law.Stretch(age);
+                Vector3 at = (Vector3)(p.body.position + CapsuleTrail.Rot(p.body) * p.at) + toWorld * (0.5f * (front + end));      // doubles: a planet can be 6000 km wide
+                half = toWorld * half * p.law.Shorten(half.magnitude);
                 place[i] = new Vector4(at.x, at.y, at.z, radius);
                 along[i] = new Vector4(half.x, half.y, half.z, p.dens * p.law.DepthAt(age));
                 seeds[i] = new Vector4(p.seed, p.seed * 3.1f, 0.06f * age, age / p.law.life);
@@ -86,6 +82,15 @@ namespace RaymarchedPlumeTrails
             EngineLights.FillSmokeLamps(lampAt, lampColour, QuaternionD.identity, Vector3d.zero, Vector3d.zero, SmokeTuning.NewTrailEngineLight);
             block.SetVectorArray("_VapourLamp", lampAt); block.SetVectorArray("_VapourLampCol", lampColour);
             mr.SetPropertyBlock(block);
+        }
+
+        // how far from its place (m, in the frame of the body) the vapour is that came out at 'born', 'age' seconds later
+        private static Vector3 Drift(Puff p, float born, float age, float radius)
+        {
+            Vector3 up = ((Vector3)p.at).normalized, across = Vector3.Cross(up, p.wind).normalized;
+            float falls = p.law.fall * age - CryoLaw.Wander(born, age, 2) * p.air;
+            return p.jet * p.law.Way(age) + p.wind * (age + CryoLaw.Wander(born, age, 0) / CryoLaw.Wind) + across * CryoLaw.Wander(born, age, 1)
+                - up * Mathf.Min(falls, Mathf.Max(p.drop - 0.35f * radius, 0f));
         }
 
         private void Create()
