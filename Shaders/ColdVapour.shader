@@ -62,7 +62,7 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
                     float3 to = c - _VapourLamp[l].xyz; float d2 = dot(to, to), x2 = d2 / max(_VapourLamp[l].w * _VapourLamp[l].w, 1.0);
                     o.lamps += _VapourLampCol[l].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 0.01 * d2));
                 }
-                o.lamps *= 0.35; o.lamps /= 1.0 + max(o.lamps.r, max(o.lamps.g, o.lamps.b));      // as the trail does it: next to a strong lamp it must not turn white
+                o.lamps *= 0.6; o.lamps *= 2.6 / (2.6 + max(o.lamps.r, max(o.lamps.g, o.lamps.b))); o.lamps = 1.5 * (1.0 - exp(-o.lamps));      // as the trail does it
                 return o;
             }
 

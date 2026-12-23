@@ -50,6 +50,12 @@ foreach ($r in 2.4, 3.5, 5, 7, 9) { $h = $P::Heat($P::Fire(100, 1, $true), 2.4, 
 Check ($last -eq 0 -and $P::Heat(1, 2.4, 2.4, 0) -eq 1) 'full at the opening, out before the jet is four times as wide'
 Check ($P::Heat(1, 2.4, 2.4, $P::FireTime) -eq 0) 'no fire stays in smoke that stands still'
 Check ($P::Fire(100, 1, $false) -lt $P::Fire(100, 1, $true) -and $P::Fire(100, 0.1, $true) -lt 0.2) 'less fire in steam, and from high up'
+# one way of a site (Pathfinder's Wayfinder pad: 4500 kN, the jet 1.3 m wide where it hits, walls 3.4 m to each side)
+$w = 0.0; $v = 0.0; $d = 0.0; $main = 0.0; $back = 0.0; $open = 0.0
+Check ($P::WayJet(4500, 0.83, 1, 3.4, 1.3, $true, [ref]$w, [ref]$v, [ref]$d, [ref]$main) -and $main -gt 0.9 -and $w -le 3.4) "a small rocket over a wide trench: fire in it ($main, jet $w m)"
+Check ($P::WayJet(4500, 0.08, 1, 3.4, 1.3, $true, [ref]$w, [ref]$v, [ref]$d, [ref]$back) -and $back -lt 0.4 * $main) "little fire where little of the exhaust goes ($back)"
+Check (-not $P::WayJet(4500, 0.17, 0, 21, 1.3, $true, [ref]$w, [ref]$v, [ref]$d, [ref]$open) -and $open -eq 0) 'no fire over an open deck'
+Check (-not $P::Trench(30, 25)) 'an open field is no trench from any height'
 # the smoke along the ground: one cloud, not a star, and nothing of it from high up
 $half = [math]::Tan([math]::PI / $P::Spokes)
 Check (0.2 * (1 - $P::GroundMixing) * 1.6 -gt $half) 'the jets along the ground widen as fast as they part'
