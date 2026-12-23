@@ -32,6 +32,7 @@ namespace RaymarchedPlumeTrails
             public Material mat;
             public MaterialPropertyBlock mb = new MaterialPropertyBlock();
             public float seen, seed, flameEnd, flameRadius, strength, wall, ice, throttle; public Vector3 bend;
+            public readonly Carried carried = new Carried();
         }
 
         private readonly List<Mist> mists = new List<Mist>();
@@ -362,13 +363,15 @@ namespace RaymarchedPlumeTrails
             m.go.transform.position = centre + axis * (length * 0.5f);
             m.go.transform.rotation = Quaternion.LookRotation(Vector3.Cross(axis, right), right);
             m.go.transform.localScale = new Vector3(length, 2f * rMax, 2f * rMax);
+            Vector3 side = Vector3.ProjectOnPlane(lead.t.up, axis).normalized;
             // opened wide it has a thinner inside (unless the wall is set by hand)
             Fill(m.mb, centre, axis, length, rMax, m.flameRadius, tan, m.flameEnd, x1, curve, m.strength, m.seed,
                  // carried downstream; shown slower than the real jet, which would only flicker between frames. The noise repeats every 8: after 160 s
                  // both of its layers are back where they were
                  now % 160f, Mathf.Clamp(Mathf.RoundToInt(40f * SmokeQuality.Current.marchScale), 20, 96),
                  SmokeTuning.AltitudeMistWallManual ? m.wall : Mathf.Lerp(m.wall, 0.45f, spread), m.ice, spread,
-                 Vector3.ProjectOnPlane(lead.t.up, axis).normalized, bend);
+                 side, bend);
+            m.mb.SetMatrix("_MistBefore", m.carried.Before(body, centre, Quaternion.LookRotation(axis, side)));
             float bright = SmokeTuning.AltitudeMistBrightness;
             Light(m.mb, ScattererSun.TintAt(centre) * bright, new Color(0.20f, 0.28f, 0.42f) * bright,
                   flame * bright, Mathf.Max(2.5f * m.flameEnd, 2f * curve.x));      // a wide bloom is lit further out

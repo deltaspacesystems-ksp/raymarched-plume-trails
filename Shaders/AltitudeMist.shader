@@ -44,6 +44,7 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
             float4 _MistBend;          // xyz: the axis is pushed aside by this * x^2; w = the slope of that at the end
             float4 _MistSun;           // rgb = colour of the sunlight at the nozzle
             float4 _MistPlanet;        // rgb = colour of the light the planet throws back (colour * albedo)
+            float4x4 _MistBefore;      // from a place of the mist now to where it was a frame ago: it flies with its engine
             float4 _MistFlame;         // rgb = colour * strength of the flame's light, w = its reach (m)
 
             struct appdata { float4 vertex : POSITION; };
@@ -113,6 +114,16 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
                 if (b >= 0.0) return 1.0;
                 float miss = sqrt(max(dot(c, c) - b * b, 0.0)) - _SmokeBodyCentre.w;
                 return saturate(miss / 8000.0 + 0.5);
+            }
+
+            // How far a place of the smoke has moved on the screen since the last picture (uv), 'before' = where it was then, against the planet. 9 = it was behind
+            // the camera: the temporal resolve (SmokeComposite) then has nothing to look up. _PlumeReprojView: HalfResSmokeRenderer
+            float4x4 _PlumeReprojView;
+            float2 ScreenStep(float3 now, float3 before)
+            {
+                float3 a = mul(UNITY_MATRIX_V, float4(now, 1.0)).xyz, b = mul(_PlumeReprojView, mul(UNITY_MATRIX_V, float4(before, 1.0))).xyz;
+                if (max(a.z, b.z) > -0.05) return 9.0;
+                return (b.xy / -b.z - a.xy / -a.z) * float2(unity_CameraProjection._11, unity_CameraProjection._22) * 0.5;
             }
 
             struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };
@@ -211,7 +222,7 @@ Shader "RaymarchedPlumeTrails/AltitudeMist"
                 }
                 light += _MistFlame.rgb * (0.6 * flameAcc / max(distW, 1e-5));
                 fo.col = fixed4(lerp(float3(0.90, 0.92, 0.96), float3(0.92, 0.97, 1.05), _MistIce) * light * alpha, alpha);
-                fo.aux = float4(distAcc, distW, 0.0, 0.0);
+                fo.aux = float4(distAcc, distW, ScreenStep(mid, mul(_MistBefore, float4(mid, 1.0)).xyz) * distW);
                 return fo;
             }
             ENDCG

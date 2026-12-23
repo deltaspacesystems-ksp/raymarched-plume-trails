@@ -873,6 +873,16 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 col = lerp(_TrSunH[i].rgb, _TrSunH[i + 1].rgb, x - i);
             }
 
+            // How far a place of the smoke has moved on the screen since the last picture (uv), 'before' = where it was then, against the planet. 9 = it was behind
+            // the camera: the temporal resolve (SmokeComposite) then has nothing to look up. _PlumeReprojView: HalfResSmokeRenderer
+            float4x4 _PlumeReprojView;
+            float2 ScreenStep(float3 now, float3 before)
+            {
+                float3 a = mul(UNITY_MATRIX_V, float4(now, 1.0)).xyz, b = mul(_PlumeReprojView, mul(UNITY_MATRIX_V, float4(before, 1.0))).xyz;
+                if (max(a.z, b.z) > -0.05) return 9.0;
+                return (b.xy / -b.z - a.xy / -a.z) * float2(unity_CameraProjection._11, unity_CameraProjection._22) * 0.5;
+            }
+
             struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };
 
             FragOut frag (v2f i)
@@ -1191,21 +1201,15 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     SunAt(o + d * (distW > 1e-4 ? distAcc / distW : tmin), R, sunWorld, dayTrail, dayPix, unused);
                     Lc = lerp(Lc, pow(c, 1.0 / max(_TrTone.y, 1.0)) * op, dayPix);      // by day only: the lamps and the flame at night keep their look
                 }
-                // MOTION VECTORS for the temporal upscaling: the density-weighted point of the smoke on this pixel, where it was a frame ago (it moved with the growth of the
-                // capsules), as a shift in screen uv, weighted like the distance (the resolve divides by the weight)
+                // MOTION VECTORS for the temporal upscaling: the density-weighted point of the smoke on this pixel and where it was a frame ago (it moved with the growth of the
+                // capsules), weighted like the distance (the resolve divides by the weight)
                 float2 motionUv = float2(0.0, 0.0);
                 if (_TrMotionEnabled > 0.5 && distW > 1e-4)
                 {
                     float3 avgL = o + d * (distAcc / distW);
                     float3 dispL = dispAcc / distW;
                     float3x3 Ri = transpose(R);
-                    float3 w0 = mul(Ri, avgL) + _TrAnchorW.xyz;
-                    float3 w1 = mul(Ri, avgL + dispL) + _TrAnchorW.xyz;
-                    float3 v0 = mul(UNITY_MATRIX_V, float4(w0, 1.0)).xyz;
-                    float3 v1 = mul(UNITY_MATRIX_V, float4(w1, 1.0)).xyz;
-                    float2 p11_22 = float2(unity_CameraProjection._11, unity_CameraProjection._22);
-                    if (-v0.z > 0.05 && -v1.z > 0.05)
-                        motionUv = ((v1.xy / -v1.z) - (v0.xy / -v0.z)) * p11_22 * 0.5 * distW;
+                    motionUv = ScreenStep(mul(Ri, avgL) + _TrAnchorW.xyz, mul(Ri, avgL + dispL) + _TrAnchorW.xyz) * distW;
                 }
                 fo.aux = float4(distAcc, distW, motionUv);
                 if (_TrCostView > 0.5)

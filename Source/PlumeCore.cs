@@ -22,6 +22,7 @@ namespace RaymarchedPlumeTrails
             public float seen;
             public float seed;
             public float born, nextLog;
+            public readonly Carried carried = new Carried();
         }
 
         private readonly Dictionary<long, Plume> plumes = new Dictionary<long, Plume>();
@@ -252,6 +253,7 @@ namespace RaymarchedPlumeTrails
                 Vector3 nPlume = new Vector3(Vector3.Dot(deflectN, axis), Vector3.Dot(deflectN, right), Vector3.Dot(deflectN, zAx));
                 PlumeLook.Fill(p.mb, s, spec.kind, origin, axis, right, length, rMax, SmokeTuning.PlumeExposure, Mathf.Clamp(Mathf.RoundToInt(SmokeTuning.PlumeSteps * SmokeQuality.Current.marchScale), 20, 192), p.seed,
                     0f, deflectAt, nPlume, SmokeTuning.PlumeDeflectSpread, streakW);
+                if (v.mainBody != null) p.mb.SetMatrix("_PlumeBefore", p.carried.Before(v.mainBody, origin, Quaternion.LookRotation(axis, c.t.up)));
                 if (wlook.valid)
                 {
                     // its tints: the core is the colour at the nozzle, the rim the colour at the tip (kept bright: a tint is an additive colour)
