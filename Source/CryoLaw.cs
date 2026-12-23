@@ -27,6 +27,11 @@ namespace RaymarchedPlumeTrails
             return f;
         }
 
+        // WHAT FALLS OFF comes down as thin plates: how many when 'lost' of the thickness goes, how large (m; dice 0..1), and how fast they fall in the end (m/s)
+        public static float Plates(float lost) { return 400f * Math.Max(lost, 0f) / (1f - Shaken); }
+        public static float PlateSize(float tankRadius, float dice) { return tankRadius * (0.035f + 0.18f * dice * dice * dice); }
+        public const float IceFalls = 8f;
+
         public static float Moist(float relativeAirDensity, bool ocean) { return Math.Max(0f, Math.Min(relativeAirDensity, 1f)) * (ocean ? 1f : 0.15f); }
 
         // THE VAPOUR leaves as single puffs. Each is thrown by its jet (TrailJet), carried by the wind, sinks to the ground, because it is colder than the air, and

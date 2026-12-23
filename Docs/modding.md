@@ -86,7 +86,7 @@ Starship Launch Expansion.
 }
 ```
 
-The rime reaches as high as each resource stands in its tank, grows on the ground in moist air, half of it falls off when the engines light, and the rest goes in
+The rime reaches as high as each resource stands in its tank, grows on the ground in moist air, half of it falls off in plates when the engines light, and the rest goes in
 flight. The vapour shows while the rocket stands on the ground with its engines off; once the tanks are more than half full a cloud also pools
 under the engines that stand below them.
 KerbalFrost draws its own ice on every cold tank: list your parts in its `excludedParts`, as `cryo.cfg` does.

@@ -17,7 +17,8 @@ namespace RaymarchedPlumeTrails
         [KSPField] public string bare = "";              // regular expression: meshes (or a parent's name) that get no rime
         [KSPField] public float radius = 0f;             // of the tank, m; 0 = measured
 
-        private class Tank { public string[] resources; public float bottom, top; public CryoLaw.Frost frost; }
+        private class Tank { public string[] resources; public float bottom, top, loose; public CryoLaw.Frost frost; }      // loose = plates of rime about to fall off
+        private struct Spot { public Vector3 at, normal; }
         private struct Outlet { public Transform at; public Vector3 place, way; public int tank; }
 
         private const float StepTime = 0.1f;
@@ -25,9 +26,11 @@ namespace RaymarchedPlumeTrails
         private readonly List<Tank> inside = new List<Tank>();
         private readonly List<Outlet> outlets = new List<Outlet>();
         private readonly List<Material> rime = new List<Material>();
+        private readonly List<Spot> spots = new List<Spot>();                // places on the rimed walls, even over their area, in the frame of the part
         private readonly List<GameObject> shells = new List<GameObject>();
         private readonly Dictionary<int, float> lastPuff = new Dictionary<int, float>();
         private readonly Vector4[] bands = new Vector4[MostTanks];
+        private static ParticleSystem ice;
         private Regex without;
         private float low, high, waited, seed;
         private double then;
@@ -164,6 +167,37 @@ namespace RaymarchedPlumeTrails
                 m.SetMatrix("_MeshToPart", part.transform.worldToLocalMatrix * f.transform.localToWorldMatrix);
                 m.SetInt("_FrostTanks", inside.Count); m.SetFloat("_FrostSeed", seed);
                 rime.Add(m); shells.Add(shell);
+                if (f.sharedMesh.isReadable) Spread(f.sharedMesh, part.transform.worldToLocalMatrix * f.transform.localToWorldMatrix);
+            }
+        }
+
+        private void Spread(Mesh mesh, Matrix4x4 toPart)
+        {
+            Vector3[] v = mesh.vertices; int[] t = mesh.triangles; float each = 2f * Mathf.PI * radius * (high - low) / 600f, area = 0f;
+            for (int i = 0; i < v.Length; i++) v[i] = toPart.MultiplyPoint3x4(v[i]);
+            for (int i = 0; i < t.Length && spots.Count < 4000; i += 3)
+            {
+                Vector3 a = v[t[i]], b = v[t[i + 1]] - a, c = v[t[i + 2]] - a, normal = Vector3.Cross(b, c);
+                for (area += 0.5f * normal.magnitude; area > each; area -= each)
+                {
+                    float x = UnityEngine.Random.value, y = UnityEngine.Random.value; if (x + y > 1f) { x = 1f - x; y = 1f - y; }
+                    spots.Add(new Spot { at = a + x * b + y * c, normal = normal.normalized });
+                }
+            }
+        }
+
+        // the plates that the engines shake off
+        private void Shed(Tank t, float lost)
+        {
+            t.loose += CryoLaw.Plates(lost);
+            if (ice == null && t.loose >= 1f) { ice = IceFall.Make(ShaderCache.IceFallShader); FloatingOrigin.RegisterParticleSystem(ice); }
+            for (; t.loose >= 1f; t.loose -= 1f)
+            {
+                Spot s = spots[UnityEngine.Random.Range(0, spots.Count)];
+                if (s.at.y < Place(t, 0f).y || s.at.y > Place(t, t.frost.line).y) continue;
+                Vector3 out_ = part.transform.TransformDirection(s.normal), at = part.transform.TransformPoint(s.at) + 0.05f * out_;
+                float drop = SurfaceProbe.Along(at, -vessel.upAxis, 100f);
+                IceFall.Drop(ice, at, (Vector3)vessel.srf_velocity + out_ * UnityEngine.Random.Range(0.2f, 1.5f), (Vector3)FlightGlobals.getGeeForceAtPosition(at), CryoLaw.PlateSize(radius, UnityEngine.Random.value), Mathf.Min(1f + (drop < 0f ? 100f : drop) / CryoLaw.IceFalls, 8f));
             }
         }
 
@@ -171,7 +205,7 @@ namespace RaymarchedPlumeTrails
         {
             foreach (GameObject g in shells) if (g != null) Destroy(g);
             foreach (Material m in rime) if (m != null) Destroy(m);
-            shells.Clear(); rime.Clear(); dressed = false;
+            shells.Clear(); rime.Clear(); spots.Clear(); dressed = false;
         }
 
         private void Update()
@@ -192,7 +226,9 @@ namespace RaymarchedPlumeTrails
             float hot = (float)(part.skinTemperature - vessel.atmosphericTemperature);
             foreach (Tank t in inside)
             {
+                float before = t.frost.thick;
                 t.frost = CryoLaw.Step(t.frost, Fill(t), moist, firing, (float)vessel.dynamicPressurekPa, hot, dt);
+                if (firing && spots.Count > 0 && ShaderCache.IceFallShader != null && !vessel.packed && vessel.srfSpeed < 100.0) Shed(t, before - t.frost.thick);
                 most = Mathf.Max(most, t.frost.thick);
             }
             bool white = most > 0.02f && ModSettings.Enabled && SmokeTuning.CryoFrost && ShaderCache.CryoFrostShader != null;
