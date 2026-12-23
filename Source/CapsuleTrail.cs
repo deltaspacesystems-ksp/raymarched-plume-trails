@@ -899,7 +899,7 @@ namespace RaymarchedPlumeTrails
                 float rootLength = 0f;
                 for (int k = 0; k + 1 < h.n; k++) rootLength += (float)(root[k + 1] - root[k]).magnitude;
                 float open = Mathf.Max(h.flame ? Mathf.Min(rootLength, 3f * tipRadius) : rootLength, 0.01f);
-                float along = 0f;
+                float along = 0f, soot = SootAt(newest.kind, 0f);
                 for (int k = 0; k + 1 < h.n; k++)
                 {
                     float f0 = k / (float)(h.n - 1), f1 = (k + 1) / (float)(h.n - 1);
@@ -915,7 +915,7 @@ namespace RaymarchedPlumeTrails
                     if (TrailDump.Collecting)
                         TrailDump.Segment("root", kv.Key, "Head", 0f, 0f, p0, r0s, p1, r1s, JetDensity(o0, h.flame), JetDensity(o1, h.flame), h.dens);
                     geometry.Add(p0, r0s, p1, r1s, new Vector4(1f, 1f, h.dens, 1f),
-                        new Vector4(Heat(f0), Heat(f1), JetDensity(o0, h.flame), JetDensity(o1, h.flame)), Vector4.zero,      // the hot gas of the root has no soot yet: it glows
+                        new Vector4(Heat(f0), Heat(f1), JetDensity(o0, h.flame), JetDensity(o1, h.flame)), new Vector4(soot * f0, soot * f1, 0f, 0f),      // no soot at the nozzle (the hot gas glows), all of it where the smoke begins: at once it was a hard edge across the trail
                         h.RootMotionAt(r0s, oldRadius0, frame, root, k), h.RootMotionAt(r1s, oldRadius1, frame, root, k + 1));
                 }
                 if (useMotion) h.Remember(frame, tipRadius, root);

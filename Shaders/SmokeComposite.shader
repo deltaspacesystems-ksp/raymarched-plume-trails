@@ -301,8 +301,10 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 hist = clamp(hist, nmin, nmax);
 
                 // Where the clamp had to move the history a long way it was describing
-                // something else, so trust it less rather than only clipping it.
-                float miss = saturate(abs(histRaw.a - hist.a) * 4.0);
+                // something else, so trust it less rather than only clipping it. Smoke that rushes past the camera is measured against this pixel alone: its old
+                // edge is half transparent, which the neighbourhood of the new edge allows, and it stayed as a thin line beside it (fine detail is not seen at that speed)
+                float rush = smoothstep(1.0, 4.0, length((uvPrev - uv) / texel));
+                float miss = saturate(abs(histRaw.a - lerp(hist.a, cur.a, rush)) * lerp(4.0, 12.0, rush));
                 // at a depth edge the history is used too (without it the edge pixels stay at the low resolution and alias), but less: what the pixel sees
                 // there changes with the rocket's own motion
                 float w = _PlumeFeedback * (1.0 - miss) * (depthEdge ? 0.5 : 1.0);
