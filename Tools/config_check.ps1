@@ -222,7 +222,7 @@ Check ($off[3] -eq 1 -and $off[4] -eq 1 -and $off[5] -eq 1) "weather at 0 change
 $kindOf = $profiles.GetMethod('KindOf', [Reflection.BindingFlags]'NonPublic,Static')
 foreach ($c in 'LiquidFuel,Oxidizer=Kerolox', 'Kerosene,LqdOxygen=Kerolox', 'RP-1,LqdOxygen=Kerolox', 'Ethanol75,LqdOxygen=Kerolox', 'LqdHydrogen,LqdOxygen=Hydrolox', 'LqdHydrogen=Nuclear',
                 'LqdMethane,LqdOxygen=Methalox', 'LiquidFuel=Nuclear', 'MonoPropellant=Hypergolic', 'MMH,NTO=Hypergolic', 'Aerozine50,NTO=Hypergolic', 'UDMH,IRFNA-III=Hypergolic', 'MMH,MON3=Hypergolic',
-                'XenonGas,ElectricCharge=None', 'LiquidFuel,IntakeAir=None', 'Kerosene,IntakeAir=None') {
+                'XenonGas,ElectricCharge=None', 'ElectricCharge=None', 'LiquidFuel,IntakeAir=None', 'Kerosene,IntakeAir=None') {
     $names, $want = $c -split '='
     $list = New-Object 'System.Collections.Generic.List[string]'; $names -split ',' | ForEach-Object { $list.Add($_) }
     $got = $kindOf.Invoke($null, [object[]]@(, $list.psobject.BaseObject))

@@ -390,12 +390,13 @@ namespace RaymarchedPlumeTrails
         }
 
         private readonly Dictionary<PadExits.Pad, int> padKeys = new Dictionary<PadExits.Pad, int>();      // the first chain key of the openings of a pad
+        private float nextPadSearch;
 
         // the exhaust that falls into the flame trench of a pad comes out of its openings (PadJet), the rest runs out over the ground
         private void EmitPad(List<EngineSample> samples)
         {
-            PadExits.Search(vessel);
             float air = RelativeAirDensity(vessel);
+            if (air >= 0.05f && Time.time >= nextPadSearch && PadExits.Near(vessel)) { nextPadSearch = Time.time + 3f; PadExits.Search(vessel.CoM); }
             if (samples.Count == 0 || air < 0.05f) return;
             float inTrenches = 0f;
             foreach (PadExits.Pad pad in PadExits.Pads)

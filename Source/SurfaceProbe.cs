@@ -5,7 +5,7 @@ namespace RaymarchedPlumeTrails
     // Distance along a ray to the first scenery / terrain surface that is not a part of any vessel (the ground, the pad, a building), for where the exhaust hits.
     internal static class SurfaceProbe
     {
-        private static readonly RaycastHit[] hits = new RaycastHit[24];
+        private static readonly RaycastHit[] hits = new RaycastHit[64];      // a ray down through a tall rocket meets dozens of its colliders
         private static int mask = -1;
 
         private static int Mask()

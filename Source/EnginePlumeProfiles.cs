@@ -343,7 +343,7 @@ namespace RaymarchedPlumeTrails
 
         internal static PlumeKind KindOf(List<string> fuels)
         {
-            bool hydrogen = false, methane = false, lf = false, ox = false, air = false, storable = false, other = false;
+            bool hydrogen = false, methane = false, lf = false, ox = false, air = false, storable = false;
             foreach (string n in fuels)
             {
                 if (n.IndexOf("Hydrogen", StringComparison.OrdinalIgnoreCase) >= 0) hydrogen = true;
@@ -352,7 +352,6 @@ namespace RaymarchedPlumeTrails
                 else if (n == "Oxidizer" || n.IndexOf("LqdOxygen", StringComparison.OrdinalIgnoreCase) >= 0) ox = true;
                 else if (n == "IntakeAir" || n == "IntakeAtm") air = true;
                 else if (Array.Exists(Storable, s => n.StartsWith(s, StringComparison.Ordinal))) storable = true;
-                else if (n != "ElectricCharge" && n != "EnrichedUranium") other = true;
             }
 
             // Jets (air-breathing), ion/xenon and similar make no rocket plume.
@@ -361,8 +360,8 @@ namespace RaymarchedPlumeTrails
             if (methane) return PlumeKind.Methalox;
             if (lf) return ox ? PlumeKind.Kerolox : PlumeKind.Nuclear;             // LiquidFuel with no oxidizer (NERV)
             if (storable) return PlumeKind.Hypergolic;
-            // anything else burnt with liquid oxygen is a carbon fuel (Kerosene, RP-1, ethanol); without oxygen it is xenon and the like
-            return other && !ox ? PlumeKind.None : PlumeKind.Kerolox;
+            // anything else burnt with liquid oxygen is a carbon fuel (Kerosene, RP-1, ethanol); without oxygen it is xenon, an electric propeller and the like
+            return ox || fuels.Count == 0 ? PlumeKind.Kerolox : PlumeKind.None;
         }
     }
 }
