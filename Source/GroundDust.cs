@@ -4,8 +4,8 @@ using UnityEngine.SceneManagement;
 
 namespace RaymarchedPlumeTrails
 {
-    // The dust that the engines of one vessel blow off the bare ground of a planet (law: DustLaw, drawn by ColdVapour). Launch sites and buildings have no dust, they get
-    // the smoke of LaunchSmokeController.EmitGround.
+    // The dust that the engines of one vessel blow off the bare ground of a planet, and the white spray off the sea (law: DustLaw, drawn by ColdVapour). Launch sites and
+    // buildings have no dust, they get the smoke of LaunchSmokeController.EmitGround.
     internal class GroundDust
     {
         private const float Reach = 120f;                       // m from the engines to the ground
@@ -20,16 +20,23 @@ namespace RaymarchedPlumeTrails
         {
             CelestialBody world = vessel.mainBody;
             float distance; Vector3 slope; Collider surface;
-            if (under.thrust <= 1f || !SurfaceProbe.Along(under.at, under.along, Reach, out distance, out slope, out surface)) return;
-            PQ quad = surface.GetComponentInParent<PQ>();
+            if (under.thrust <= 1f) return;
+            if (!SurfaceProbe.Along(under.at, under.along, Reach, out distance, out slope, out surface)) distance = float.MaxValue;
+            // rays go through the sea: where it lies above its bed the exhaust stops at height 0
+            float toSea = world.ocean ? (float)world.GetAltitude(under.at) / -Vector3.Dot(under.along, vessel.upAxis) : float.MaxValue;
+            bool sea = toSea < distance;
+            if (sea) { distance = toSea; slope = vessel.upAxis; }
+            if (distance <= 0f || distance > Reach) return;
+            PQ quad = sea ? null : surface.GetComponentInParent<PQ>();
+            if ((!sea && quad == null) || SurfaceProbe.OnShip(vessel, under.at, under.along, distance)) return;
             Vector3 hit = under.at + under.along * distance;
-            if (quad == null || (world.ocean && world.GetAltitude(hit) < 0.0)) return;
             lastTime = Time.time;
             PadExits.HideDust(hit);
 
             float jet = DustLaw.JetRadius(Mathf.Sqrt(under.area), distance, air), raised = DustLaw.Raised(DustLaw.Pressure(under.thrust, jet), air);
             if (raised < 0.02f) { due = 0f; return; }
-            if (Time.time - groundTime > 2f || (hit - groundAt).sqrMagnitude > 100f) { ground = ColourOf(quad, hit); groundAt = hit; groundTime = Time.time; }
+            if (sea) { ground = new Color(0.84f, 0.89f, 0.93f); groundTime = -100f; }
+            else if (Time.time - groundTime > 2f || (hit - groundAt).sqrMagnitude > 100f) { ground = ColourOf(quad, hit); groundAt = hit; groundTime = Time.time; }
             // the flame lights it: without that the dust of a night landing is a black smear on ground that the game does light
             EngineLights.Report(unchecked((int)vessel.persistentId * 31 - 7), null, hit - under.along * Mathf.Min(0.5f * distance, 3f), new Color(1f, 0.8f, 0.6f), 25f + 5f * jet, raised);
 

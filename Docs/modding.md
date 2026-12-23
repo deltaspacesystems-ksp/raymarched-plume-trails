@@ -49,7 +49,7 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 | `TrailSpread<Kind>` | how wide it grows, relative to a solid motor |
 | `TrailLife<Kind>` | how long it stays, relative to a solid motor |
 | `PadSmoke` | smoke and steam out of the flame trench of a launch pad, or over the ground where it has none; `False` leaves the pad its own smoke |
-| `GroundDust` | dust under engines close to the bare ground of a planet, in the colour of the terrain mesh; launch sites and buildings get `PadSmoke` instead. While it is on, the engine dust of KerbalFX ImpactPuffs is not drawn (its touchdown bursts are) |
+| `GroundDust` | dust under engines close to the bare ground of a planet, in the colour of the terrain mesh, or white spray over the sea; launch sites and buildings get `PadSmoke` instead. While it and `HideStockSmoke` are on, the engine dust of KerbalFX ImpactPuffs is not drawn (its touchdown bursts are) |
 | `CryoFrost`, `CryoVapour` | rime on the tanks that carry `ModuleRPTCryo`, and the white vapour round them on the ground |
 | `EveCloudOcclusion` | EVE's raymarched clouds cover the smoke that is behind them (0 = the smoke is always laid over the clouds) |
 | `WaterfallHandoffWidth` | with Waterfall, the smoke leaves at least this share of the flame's width wide (0 = the nozzle's size) |
