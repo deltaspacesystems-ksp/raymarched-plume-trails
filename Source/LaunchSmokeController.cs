@@ -425,6 +425,7 @@ namespace RaymarchedPlumeTrails
                     Vector3 at = frame.TransformPoint(pad.at[i]), outward = frame.TransformDirection(pad.direction[i]);
                     CapsuleTrail.TrailMotion motion = default(CapsuleTrail.TrailMotion);
                     motion.direction = outward + Vector3.Cross(up, outward) * side + up * rise;
+                    motion.turned = frame.TransformDirection(pad.turned[i]); motion.turnAt = pad.turnAt[i];
                     motion.jet = TrailJet.Make(pad.exitRadius, speed * pulse, 0f, air);
                     motion.push = 1f;
                     motion.life = PadJet.Life(thick); motion.lift = PadJet.Lift(thick); motion.every = PadJet.Interval(exits);
