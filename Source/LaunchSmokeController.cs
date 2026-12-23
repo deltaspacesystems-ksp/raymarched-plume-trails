@@ -368,6 +368,11 @@ namespace RaymarchedPlumeTrails
             trailMerges.Emit(CapsuleTrail.Instance, vessel.mainBody);
             if (canSpawn && SmokeTuning.NewTrail) EmitTailOff();
             if (canSpawn && SmokeTuning.NewTrail && SmokeTuning.PadSmoke) EmitPad(liveSamples);
+            if (SmokeTuning.GroundDust && vessel.mainBody != null && GroundDust.Near(vessel))
+            {
+                EngineClusterUtils.Below under = EngineClusterUtils.Beneath(canSpawn ? liveSamples : EngineClusterUtils.GatherEngineSamples(vessel, false, liveSampleBuffer), vessel.upAxis);
+                if (!OnSite(under.at)) dust.Emit(vessel, under, RelativeAirDensity(vessel));
+            }
 
             emitLogTimer -= dt0;
             if (emitLogTimer <= 0f && liveSamples.Count > 0)
@@ -441,51 +446,51 @@ namespace RaymarchedPlumeTrails
         }
 
         private double siteLatitude, siteLongitude, siteAltitude;        // where this vessel last stood on a launch site, or what was built where its exhaust hits
-        private bool hasSite;
+        private bool hasSite; private CelestialBody siteBody;
         private readonly PadFlow flow = new PadFlow();                   // where the exhaust runs from there, measured from the site
         private Vector3d siteAt;
         private PadFlow.Ray siteRay;
         private const float SiteRadius = 150f, GroundReach = 250f;
+        private readonly GroundDust dust = new GroundDust();
+
+        // worked out afresh each time: the game moves its origin, and siteAt is only kept up to date in air
+        private bool OnSite(Vector3 at)
+        {
+            if (!hasSite || !SmokeTuning.PadSmoke || siteBody != vessel.mainBody) return false;
+            Vector3d site = siteBody.GetWorldSurfacePosition(siteLatitude, siteLongitude, siteAltitude);
+            return Vector3.ProjectOnPlane((Vector3)(at - site), vessel.upAxis).magnitude <= SiteRadius;
+        }
 
         private void SetSite(CelestialBody world, Vector3d place)
         {
             world.GetLatLonAlt(place, out siteLatitude, out siteLongitude, out siteAltitude);
-            siteAt = place; hasSite = true;
+            siteAt = place; hasSite = true; siteBody = world;
             siteRay = (Vector3 from, Vector3 way, float length, out float d, out Vector3 n) => SurfaceProbe.Along((Vector3)(siteAt + from), way, length, out d, out n);
             flow.Forget();
         }
 
         // What misses the trench hits the ground under the rocket and runs on where the site lets it (PadFlow). On launch sites and on whatever is built (a landing pad),
-        // not on the bare ground of a planet.
+        // not on the bare ground of a planet (GroundDust).
         private void EmitGround(List<EngineSample> samples, float inTrenches, float air)
         {
             CelestialBody world = vessel.mainBody;
             siteAt = world.GetWorldSurfacePosition(siteLatitude, siteLongitude, siteAltitude);
             if ((vessel.situation == Vessel.Situations.PRELAUNCH || !string.IsNullOrEmpty(vessel.landedAt)) && (!hasSite || (vessel.CoMD - siteAt).magnitude > 20.0))
                 SetSite(world, vessel.CoMD);
-            float thrust = 0f, solid = 0f, area = 0f;
-            Vector3 at = Vector3.zero, along = Vector3.zero, up = vessel.upAxis;
-            for (int i = 0; i < samples.Count; i++)
-            {
-                EngineSample s = samples[i];
-                if (-Vector3.Dot(s.forward.normalized, up) < 0.5f) continue;
-                thrust += s.thrustKN; if (s.isSolid) solid += s.thrustKN;
-                at += s.position * s.thrustKN; along += s.forward.normalized * s.thrustKN;
-                area += 0.25f * s.nozzleDiameter * s.nozzleDiameter;
-            }
-            float left = thrust - inTrenches;
+            EngineClusterUtils.Below under = EngineClusterUtils.Beneath(samples, vessel.upAxis);
+            float left = under.thrust - inTrenches;
             if (left <= 1f) return;
-            at /= thrust; along = along.normalized;
+            Vector3 at = under.at, along = under.along, up = vessel.upAxis;
             float distance; Vector3 slope; Collider surface;
             if (!SurfaceProbe.Along(at, along, GroundReach, out distance, out slope, out surface)) return;
-            if (!hasSite || Vector3.ProjectOnPlane((Vector3)(at - siteAt), up).magnitude > SiteRadius)
+            if (!OnSite(at))
             {
                 if (surface.GetComponentInParent<PQ>() != null) return;
                 SetSite(world, at + along * distance);
             }
 
-            bool thick = solid > 0.5f * thrust;
-            float nozzle = Mathf.Sqrt(area), radius = PadJet.GroundRadius(nozzle, distance), trenches = 0f;
+            bool thick = under.solid > 0.5f * under.thrust;
+            float nozzle = Mathf.Sqrt(under.area), radius = PadJet.GroundRadius(nozzle, distance), trenches = 0f;
             flow.Update(siteRay, (Vector3)(at - siteAt), along, up, distance, PadJet.JetRadius(nozzle, distance));
             foreach (PadFlow.Way way in flow.Ways) if (way.halfWidth < 1.5f * radius) trenches += way.share;
             foreach (PadFlow.Way way in flow.Ways)

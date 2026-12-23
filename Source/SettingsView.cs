@@ -239,6 +239,7 @@ namespace RaymarchedPlumeTrails
             Slider("NewTrailRootWidth", "Width at the nozzle", "1 = as before; lower = the smoke does not swell over the bell of the nozzle.", 0.2f, 1.2f);
             Slider("NewTrailGlow", "Glow of the hot exhaust", "How brightly the flame lights the smoke next to the nozzle.", 0f, 6f);
             Tog("PadSmoke", "Smoke from the launch pad", "All engines: smoke or steam comes out of the flame trench of the pad, or runs out over the ground where there is none.");
+            Tog("GroundDust", "Dust under landing engines", "Engines close to the bare ground blow dust off it, in the colour of the ground: a rolling cloud in air, flat streaks in a vacuum. The engine dust of KerbalFX is not drawn while ours is.");
             Tog("HideStockSmoke", "Hide the engines' own smoke", "Stock, SmokeScreen and Waterfall smoke is not drawn on any engine, also on those that leave no trail of ours.");
             Tog("WaterfallFireball", "Keep Waterfall's orange fireball", "The long orange cloud behind solid boosters, part of Waterfall's flame. Off: it is not drawn.", true);
             Slider("NewTrailEngineLight", "Light of the flame on the smoke", "How strongly the flame lights the smoke around it.", 0f, 5f);

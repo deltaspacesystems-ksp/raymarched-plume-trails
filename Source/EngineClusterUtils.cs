@@ -213,6 +213,23 @@ namespace RaymarchedPlumeTrails
             return c.engines[i].maxThrust < c.maxByKind[(int)c.profiles[i].kind] * RelativeThrustThreshold;
         }
 
+        // the engines that fire downwards, as one jet: its middle, its direction, kN, kN of solid motors, the area of the nozzles over pi
+        public struct Below { public Vector3 at, along; public float thrust, solid, area; }
+        internal static Below Beneath(List<EngineSample> samples, Vector3 up)
+        {
+            Below b = default(Below);
+            for (int i = 0; i < samples.Count; i++)
+            {
+                EngineSample s = samples[i];
+                if (-Vector3.Dot(s.forward.normalized, up) < 0.5f) continue;
+                b.thrust += s.thrustKN; if (s.isSolid) b.solid += s.thrustKN;
+                b.at += s.position * s.thrustKN; b.along += s.forward.normalized * s.thrustKN;
+                b.area += 0.25f * s.nozzleDiameter * s.nozzleDiameter;
+            }
+            if (b.thrust > 0f) { b.at /= b.thrust; b.along = b.along.normalized; }
+            return b;
+        }
+
         public static List<EngineSample> GatherEngineSamples(Vessel vessel, bool forceAllEngines = false, List<EngineSample> reuse = null)
         {
             List<EngineSample> samples = reuse ?? new List<EngineSample>();
