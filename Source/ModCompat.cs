@@ -18,6 +18,23 @@ namespace RaymarchedPlumeTrails
             Debug.Log("[PlumeTrails] Avalanche Plumes effects found: motors with a SolidSmoke effect leave the solid-motor trail; their particle smoke is hidden while the trail is on, the Waterfall flames stay");
         }
 
+        // KerbalFX ImpactPuffs draws the dust under engines too (GroundDust)
+        private static int puffs = -1;
+        public static bool ImpactPuffsPresent
+        {
+            get
+            {
+                if (puffs < 0)
+                {
+                    puffs = 0;
+                    foreach (AssemblyLoader.LoadedAssembly la in AssemblyLoader.loadedAssemblies)
+                        if (la != null && la.name != null && la.name.StartsWith("KerbalFX.ImpactPuffs", System.StringComparison.OrdinalIgnoreCase)) { puffs = 1; break; }
+                    if (puffs == 1) Debug.Log("[PlumeTrails] KerbalFX ImpactPuffs is installed: its engine dust is not drawn while \"Dust under landing engines\" is on");
+                }
+                return puffs == 1;
+            }
+        }
+
         // GroundBlastFx (Warnix, MIT) draws launch-pad steam, dust, water spray and scorch marks. Its own setting for the steam is "Pad steam"
         // in its window (enablePadSteam in GroundBlastFx/PluginData/Settings.cfg).
         public static bool GroundBlastFxPresent

@@ -1,4 +1,4 @@
-// THE WHITE VAPOUR OF COLD PROPELLANT (ColdVapour.cs): single soft puffs, each a stretched ball with its own noise that travels and widens with it, five samples of
+// THE WHITE VAPOUR OF COLD PROPELLANT AND THE DUST UNDER ENGINES (ColdVapour.cs): single soft puffs, each a stretched ball with its own noise that travels and widens with it, five samples of
 // it per ray. Not the shader of the trail: thin mist never stops a ray, so marching it cost ten times as much as a launch (measured: 50-110 ms a frame).
 Shader "RaymarchedPlumeTrails/ColdVapour"
 {
@@ -29,10 +29,12 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
             float4 _PuffAt[PUFFS];         // centre (world), radius
             float4 _PuffAlong[PUFFS];      // half of the way it is stretched over (world), optical depth through its middle
             float4 _PuffSeed[PUFFS];       // place in the noise (xyz), how far it is torn up 0..1
+            float4 _PuffTint[PUFFS];       // rgb: its own colour (white vapour, dust of the ground)
             float4 _VapourSun, _VapourSky; // rgb: light of the sun, light of the sky
+            float4 _VapourLamp[4], _VapourLampCol[4];      // the flames of the engines (EngineLights): place and range, colour * intensity
 
             struct appdata { float3 vertex : POSITION; };          // corner of the square (-1..1), number of the puff
-            struct v2f { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float4 scr : TEXCOORD1; nointerpolation float id : TEXCOORD2; };
+            struct v2f { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float4 scr : TEXCOORD1; nointerpolation float id : TEXCOORD2; nointerpolation float3 lamps : TEXCOORD3; };
 
             v2f vert (appdata v)
             {
@@ -53,6 +55,14 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
                 o.pos = mul(UNITY_MATRIX_VP, float4(o.wpos, 1.0));
                 o.scr = ComputeScreenPos(o.pos);
                 o.id = id;
+                o.lamps = 0.0;
+                [unroll]
+                for (int l = 0; l < 4; l++)
+                {
+                    float3 to = c - _VapourLamp[l].xyz; float d2 = dot(to, to), x2 = d2 / max(_VapourLamp[l].w * _VapourLamp[l].w, 1.0);
+                    o.lamps += _VapourLampCol[l].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 0.01 * d2));
+                }
+                o.lamps *= 0.35; o.lamps /= 1.0 + max(o.lamps.r, max(o.lamps.g, o.lamps.b));      // as the trail does it: next to a strong lamp it must not turn white
                 return o;
             }
 
@@ -78,6 +88,8 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
                 float raw = SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, i.scr.xy / i.scr.w);
                 if (raw > 0.00001) t1 = min(t1, LinearEyeDepth(raw) / max(dot(D, -UNITY_MATRIX_V[2].xyz), 1e-4));
                 clip(t1 - t0);
+                // the most this ray can meet, without the noise: the wide thin edges and the last seconds of a puff are most of its pixels and show nothing
+                clip(_PuffAlong[id].w * miss * miss * (t1 - t0) / (1.07 * r) - 0.006);
 
                 const int N = 5;
                 float jit = frac(sin(dot(i.pos.xy + _PlumeJitter.zw + id * 7.3, float2(12.9898, 78.233))) * 43758.5453);
@@ -98,8 +110,8 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
                 // 1.07: the way through the middle of the profile (1 - q^2)^2, in radii
                 float alpha = 1.0 - exp(-_PuffAlong[id].w * depth * ds / (1.07 * r));
                 float mu = saturate(dot(D, sun));
-                float3 light = _VapourSun.rgb * (sunny * (0.8 + 0.9 * mu * mu * mu * mu)) + _VapourSky.rgb;
-                fo.col = fixed4(float3(0.93, 0.96, 1.0) * light * alpha, alpha);
+                float3 light = _VapourSun.rgb * (sunny * (0.8 + 0.9 * mu * mu * mu * mu)) + _VapourSky.rgb + i.lamps;
+                fo.col = fixed4(_PuffTint[id].rgb * light * alpha, alpha);
                 fo.aux = float4((near > 0.0 ? near : t0) * alpha, alpha, 0.0, 0.0);
                 return fo;
             }

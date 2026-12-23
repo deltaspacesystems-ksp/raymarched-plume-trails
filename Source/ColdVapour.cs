@@ -3,7 +3,8 @@ using UnityEngine;
 
 namespace RaymarchedPlumeTrails
 {
-    // Draws the puffs of cold vapour that tanks give off (ModuleRPTCryo, law in CryoLaw): all of them in one mesh of squares, into the mod's smoke buffer.
+    // Draws the puffs of cold vapour that tanks give off (ModuleRPTCryo, law in CryoLaw) and of the dust under engines (GroundDust, law in DustLaw): all of them in one
+    // mesh of squares, into the mod's smoke buffer.
 #if !EXPLOSIONS_ONLY
     [KSPAddon(KSPAddon.Startup.Flight, false)]
 #endif
@@ -11,25 +12,28 @@ namespace RaymarchedPlumeTrails
     {
         private const int Most = 256;                // PUFFS in ColdVapour.shader
 
-        private struct Puff { public CryoLaw.Vapour law; public CelestialBody body; public Vector3d at; public Vector3 jet, wind; public float born, dens, drop, seed; }      // at, jet, wind: in the frame of the body
+        private struct Puff { public CryoLaw.Vapour law; public CelestialBody body; public Vector3d at; public Vector3 jet, wind; public float born, dens, drop, seed, air; public Color tint; }      // at, jet, wind: in the frame of the body
         private static readonly List<Puff> puffs = new List<Puff>();
 
         private static Mesh squares;
-        private readonly Vector4[] place = new Vector4[Most], along = new Vector4[Most], seeds = new Vector4[Most];
+        private readonly Vector4[] place = new Vector4[Most], along = new Vector4[Most], seeds = new Vector4[Most], tints = new Vector4[Most];
+        private readonly Vector4[] lampAt = new Vector4[EngineLights.SmokeLamps], lampColour = new Vector4[EngineLights.SmokeLamps];
         private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
         private GameObject go; private MeshRenderer mr; private Material mat;
 
-        // drop = how far below it the ground is (m)
-        internal static void Emit(CelestialBody body, Vector3 from, Vector3 direction, CryoLaw.Vapour law, float density, float drop)
+        internal static void Emit(CelestialBody body, Vector3 from, Vector3 direction, CryoLaw.Vapour law, float density, float drop) { Emit(body, from, direction, law, density, drop, new Color(0.93f, 0.96f, 1f), 1f); }
+
+        // drop = how far below it the ground is (m), air = density of the air (0..1): without it there is no wind and no light of the sky
+        internal static void Emit(CelestialBody body, Vector3 from, Vector3 direction, CryoLaw.Vapour law, float density, float drop, Color tint, float air)
         {
             if (density < 0.02f || puffs.Count >= Most) return;
             Quaternion toBody = Quaternion.Inverse(body.bodyTransform.rotation);
             Vector3 up = (from - (Vector3)body.position).normalized;
-            Vector3 wind = Quaternion.AngleAxis(35f, up) * Vector3.Cross(up, body.bodyTransform.up).normalized * CryoLaw.Wind;
+            Vector3 wind = Quaternion.AngleAxis(35f, up) * Vector3.Cross(up, body.bodyTransform.up).normalized * (CryoLaw.Wind * air);
             puffs.Add(new Puff
             {
                 law = law, body = body, at = QuaternionD.Inverse(CapsuleTrail.Rot(body)) * ((Vector3d)from - body.position), jet = toBody * direction, wind = toBody * wind,
-                born = Time.time, dens = density, drop = Mathf.Max(drop, 0f), seed = Random.value * 8f
+                born = Time.time, dens = density, drop = Mathf.Max(drop, 0f), seed = Random.value * 8f, air = air, tint = tint
             });
         }
 
@@ -61,7 +65,7 @@ namespace RaymarchedPlumeTrails
                 float age = now - p.born, radius = p.law.RadiusAt(age);
                 Vector3 up = ((Vector3)p.at).normalized, across = Vector3.Cross(up, p.wind).normalized;
                 Vector3 drift = p.jet * p.law.Way(age) + p.wind * (age + CryoLaw.Wander(p.born, age, 0) / CryoLaw.Wind) + across * CryoLaw.Wander(p.born, age, 1);
-                float rise = CryoLaw.Wander(p.born, age, 2);
+                float rise = CryoLaw.Wander(p.born, age, 2) * p.air;
                 float falls = p.law.fall * age - rise, sunk = Mathf.Min(falls, Mathf.Max(p.drop - 0.35f * radius, 0f));
                 Quaternion toWorld = p.body.bodyTransform.rotation;
                 Vector3 at = (Vector3)(p.body.position + CapsuleTrail.Rot(p.body) * p.at) + toWorld * (drift - up * sunk);      // doubles: a planet can be 6000 km wide
@@ -70,14 +74,17 @@ namespace RaymarchedPlumeTrails
                 place[i] = new Vector4(at.x, at.y, at.z, radius);
                 along[i] = new Vector4(half.x, half.y, half.z, p.dens * p.law.DepthAt(age));
                 seeds[i] = new Vector4(p.seed, p.seed * 3.1f, 0.06f * age, age / p.law.life);
+                tints[i] = p.tint;
                 middle += at / puffs.Count;
             }
             go.transform.position = middle;      // the shader places the squares itself, this is for the order of drawing
             Vector3 toSun = Shader.GetGlobalVector("_SmokeSunDir"), sky = (middle - (Vector3)puffs[0].body.position).normalized;
             float day = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.06f, 0.1f, Vector3.Dot(sky, toSun)));
-            block.SetVectorArray("_PuffAt", place); block.SetVectorArray("_PuffAlong", along); block.SetVectorArray("_PuffSeed", seeds);
+            block.SetVectorArray("_PuffAt", place); block.SetVectorArray("_PuffAlong", along); block.SetVectorArray("_PuffSeed", seeds); block.SetVectorArray("_PuffTint", tints);
             block.SetVector("_VapourSun", ScattererSun.TintAt(middle) * day);
-            block.SetVector("_VapourSky", new Color(0.20f, 0.25f, 0.32f) * day + new Color(0.012f, 0.014f, 0.02f));
+            block.SetVector("_VapourSky", new Color(0.20f, 0.25f, 0.32f) * (day * Mathf.Lerp(0.15f, 1f, puffs[0].air)) + new Color(0.012f, 0.014f, 0.02f));
+            EngineLights.FillSmokeLamps(lampAt, lampColour, QuaternionD.identity, Vector3d.zero, Vector3d.zero, SmokeTuning.NewTrailEngineLight);
+            block.SetVectorArray("_VapourLamp", lampAt); block.SetVectorArray("_VapourLampCol", lampColour);
             mr.SetPropertyBlock(block);
         }
 

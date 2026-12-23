@@ -182,7 +182,7 @@ namespace RaymarchedPlumeTrails
                 foreach (SurfaceFX fx in dust)
                     if (fx != null && Vector3.Distance(fx.transform.position, dustAt) < 40f) found.AddRange(fx.GetComponentsInChildren<Renderer>(true));
             foreach (Pad pad in Pads)
-                if (pad.Usable)
+                if (pad.Usable && SmokeTuning.PadSmoke)
                     foreach (Transform t in pad.smoke)
                         if (t != null) { Renderer r = t.GetComponent<Renderer>(); if (r != null) found.Add(r); }
         }

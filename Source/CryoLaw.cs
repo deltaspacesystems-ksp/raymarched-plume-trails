@@ -39,10 +39,15 @@ namespace RaymarchedPlumeTrails
         public struct Vapour
         {
             public float radius, speed, spread, fall, life, dry, every, depth;      // m, m/s, m/s wider, m/s down, s, s, s between two puffs, optical depth when it is new
-            public TrailJet Jet { get { return TrailJet.Make(radius, speed, 0f); } }
+            public float mixingLoss, longest;                                       // TrailJet.mixingLoss (thin air stops it later); m: the most it is stretched, 0 = no limit
+            public TrailJet Jet { get { TrailJet j = TrailJet.Make(radius, speed, 0f); j.mixingLoss = mixingLoss; return j; } }
             public float Way(float age) { return Jet.Travel(age); }
             public float RadiusAt(float age) { return radius + Jet.Growth(age) + spread * age; }
-            public float Stretch(float age) { return 0.5f * every * (Jet.SpeedAt(age) + Wind); }                       // half of the way between two puffs: they overlap
+            public float Stretch(float age)                                         // half of the way between two puffs: they overlap
+            {
+                float half = 0.5f * every * (Jet.SpeedAt(age) + Wind);
+                return longest > 0f ? Math.Min(half, longest) : half;
+            }
             public float DepthAt(float age) { return age >= life ? 0f : depth * (float)Math.Exp(-age / dry) * (1f - age / life); }
         }
         public const float Wind = 2.5f;                                   // m/s: the game has no wind; without any the vapour would hang where it came out
