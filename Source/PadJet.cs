@@ -37,7 +37,7 @@ namespace RaymarchedPlumeTrails
         public static float Evaporation(bool solid) { return solid ? 0f : 4f; }                             // seconds until a third of the steam is left; 0 = never
         public static float Thin(float evaporation, float age) { return evaporation > 0f ? (float)Math.Exp(-age / evaporation) : 1f; }
         public static float Lift(bool solid) { return solid ? 1.6f : 2.4f; }                                 // m/s: hot and wet, it rises faster than the trail
-        public static float Interval(int exits) { return 0.1f * Math.Max(exits, 2); }                       // seconds between two nodes of one opening
+        public static float Interval(int exits) { return 0.05f * Math.Max(exits, 2); }                      // seconds between two nodes of one opening
         public static float Expansion(float stopRadius) { return 1.1f * stopRadius / 45f; }                 // of the trail's own final width (CapsuleTrail.JetRadius)
 
         // THE FIRE in front of an opening: the share of hot exhaust left where the jet has widened to 'radius' (it falls like 1 / radius in a round jet), nothing below
@@ -54,7 +54,7 @@ namespace RaymarchedPlumeTrails
         // THE GROUND: the exhaust that misses the trench (all of it, where there is none) hits the ground and runs out along it, where the shape of the site lets it
         // (PadFlow). On flat ground these are jets side by side that widen as fast as they part (GroundMixing), so they are one low cloud and not a star of stripes.
         public const int Spokes = 6;
-        public const float GroundInterval = 0.8f;    // seconds between two nodes of one jet: they are wide and overlap, more of them only cost time
+        public const float GroundInterval = 0.3f;    // seconds between two nodes of one jet: at 0.8 the front of a fresh jet was a blurred box, below 0.3 nothing gets better
         public const float GroundKept = 0.5f;        // the share of the momentum left after the turn on flat ground. Set by eye
         public const float GroundMixing = -1f;       // TrailJet.mixingLoss: 0.4 m of radius per metre of way; drawn 1.6 times as wide (CapsuleTrail.Inflate) 6 jets overlap
         public const float LeastGround = 0.2f;       // density: thinner than this it is hardly seen, but costs the most (no ray ends in it)

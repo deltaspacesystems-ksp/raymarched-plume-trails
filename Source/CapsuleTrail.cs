@@ -263,7 +263,8 @@ namespace RaymarchedPlumeTrails
                     Mathf.Abs(sample.dens - last.dens) >= 0.15f;
                 // also by time: the last node of an engine that stands still would grow old and vanish under a burning engine, and its head with it
                 bool refreshPadSmoke = previousTip.t - last.t >= (motion.every > 0f ? motion.every : phase == TrailPhase.Group ? 0.4f : 0.25f * LifeOf(last));
-                if (corner || (turned && incoming.sqrMagnitude > 0.0004) || moved || refreshPadSmoke || (propertyChange && incoming.sqrMagnitude > 0.0004))
+                // the jets of a flame trench and along the ground sway all the time: by their bends they got five times the nodes they need, all in one place (PadJet.Stride counts on 'every')
+                if (refreshPadSmoke || (motion.every <= 0f && (corner || moved || ((turned || propertyChange) && incoming.sqrMagnitude > 0.0004))))
                     CommitNode(previousTip);
             }
             liveTipOf[chain] = sample;
@@ -297,7 +298,8 @@ namespace RaymarchedPlumeTrails
             {
                 ref Node nd = ref nodes[i];
                 float age = now - nd.t;
-                if (age > LifeOf(nd)) continue;
+                // (in a flame trench not before the next one: liquid engines light first and their smoke dies first, and the smoke of the boosters hung on that node)
+                if (age > LifeOf(nd) && !(nd.every > 0f && i + 1 < nodeCount && nodes[i + 1].chain == nd.chain && now - nodes[i + 1].t <= LifeOf(nodes[i + 1]))) continue;
                 if (drawn >= 0 && nodes[drawn].chain != nd.chain) drawn = -1;
                 bool last = i + 1 == nodeCount || nodes[i + 1].chain != nd.chain, look = nd.chain % 8 == turn && (oldToo || age < 10f);
                 // the old end of the strand of a nozzle, where the common column has taken over: never drawn again (nine engines left ten times the nodes of one)
@@ -686,9 +688,9 @@ namespace RaymarchedPlumeTrails
             float slide = node.every > 0f ? PadJet.Slide(node.order, node.every, now - node.t) : 0f;
             if (slide <= 0f) return own;
             int stride = PadJet.Stride(node.order), before = index, after = index;
-            while (before >= 0 && nodes[before].chain == node.chain && nodes[before].order > node.order - stride) before--;
-            while (after < nodeCount && nodes[after].chain == node.chain && nodes[after].order < node.order + stride) after++;
-            if (before < 0 || after >= nodeCount || nodes[before].chain != node.chain || nodes[after].chain != node.chain) return own;
+            while (before > 0 && nodes[before - 1].chain == node.chain && nodes[before].order > node.order - stride) before--;      // or the first and the last node of the jet
+            while (after + 1 < nodeCount && nodes[after + 1].chain == node.chain && nodes[after].order < node.order + stride) after++;
+            if (before == index || after == index) return own;
             return Between(own, Between(EvaluateNode(before, now, useMotion), EvaluateNode(after, now, useMotion), 0.5f), slide);
         }
 
@@ -818,7 +820,8 @@ namespace RaymarchedPlumeTrails
                 int pi;
                 if (b.every > 0f)
                 {
-                    if (now - b.t >= PadJet.GoneAge(b.order, b.every)) continue;
+                    // the first and the last node of a jet stay: nothing beyond them could take their place
+                    if (now - b.t >= PadJet.GoneAge(b.order, b.every) && i > 0 && nodes[i - 1].chain == b.chain && i + 1 < n && nodes[i + 1].chain == b.chain) continue;
                 }
                 else if (b.skip) continue;
                 if (prevOfChain.TryGetValue(b.chain, out pi))
