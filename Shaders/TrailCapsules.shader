@@ -308,7 +308,6 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float _TrLod;                          // level of detail of the march: 0 = off, 1 = the step grows and the detail drops with the distance from the camera
             float _TrCostView;
             float _TrLightRayCulling;
-            float _TrDepthSlices;
             static uint gCandidateTests;
             static uint gNoiseEvaluations;
             float _TrDebug;                        // 1 = no bounding tests (to tell a culling bug from a shape bug)
@@ -403,6 +402,23 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             static float gLobe;                    // the cauliflower noise at the point, set by Density: the tongues of the fire of a flame trench
             float _TrSootDark;                     // how dark full soot is: the smoke keeps 1 - this of its light (SmokeTuning.TrailSootDarkness)
 
+            // the ray against the capsule s: the stretch of the ray that can lie in it (a little too long, never too short)
+            bool RayCapsule(float3 o, float3 d, int s, float from, float to, out float2 stretch)
+            {
+                float4 a = _TrSeg[s * TR_SEG_STRIDE], b = _TrSeg[s * TR_SEG_STRIDE + 1];
+                float3 rel = a.xyz - o, along = b.xyz - a.xyz;
+                float radius = max(a.w, b.w) * _TrLook3.x + max(0.10, max(abs(rel.x), max(abs(rel.y), abs(rel.z))) * 2e-6);
+                float ta = dot(rel, d), tb = ta + dot(along, d);
+                stretch = float2(min(ta, tb) - radius, max(ta, tb) + radius);
+                if (stretch.y < from || stretch.x > to) return false;
+                // the capsule seen along the ray: a flat stick with round ends, the ray is the point 0
+                float3 offset = cross(rel, d), axis = cross(along, d);
+                float3 nearest = offset + saturate(-dot(offset, axis) / max(dot(axis, axis), 1e-12)) * axis;
+                if (dot(nearest, nearest) > radius * radius) return false;
+                float2 fade = _TrSeg[s * TR_SEG_STRIDE + 2].xy;
+                return max(fade.x, fade.y) > 0.0;
+            }
+
             #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
             // Few capsules (one block, at most 64), but wide and lying in one another: their bounding spheres leave out nothing, so every sample tested them all, and
             // that was most of the time. A ray finds out once which capsules it can touch at all, one bit each; its samples test only those.
@@ -415,22 +431,99 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 entry = to; exit = from;
                 [loop] for (int j = 0; j < _TrSegCount; j++)
                 {
-                    float4 a = _TrSeg[j * TR_SEG_STRIDE], b = _TrSeg[j * TR_SEG_STRIDE + 1];
-                    float3 rel = a.xyz - o, along = b.xyz - a.xyz;
-                    float radius = max(a.w, b.w) * _TrLook3.x + max(0.10, max(abs(rel.x), max(abs(rel.y), abs(rel.z))) * 2e-6);
-                    float ta = dot(rel, d), tb = ta + dot(along, d);
-                    float t0 = min(ta, tb) - radius, t1 = max(ta, tb) + radius;
-                    if (t1 < from || t0 > to) continue;
-                    // the capsule seen along the ray: a flat stick with round ends, the ray is the point 0
-                    float3 offset = cross(rel, d), axis = cross(along, d);
-                    float3 nearest = offset + saturate(-dot(offset, axis) / max(dot(axis, axis), 1e-12)) * axis;
-                    if (dot(nearest, nearest) > radius * radius) continue;
-                    float2 fade = _TrSeg[j * TR_SEG_STRIDE + 2].xy;
-                    if (max(fade.x, fade.y) <= 0.0) continue;
+                    float2 stretch;
+                    if (!RayCapsule(o, d, j, from, to, stretch)) continue;
                     if (j < 32) found.x |= 1u << j; else found.y |= 1u << (j - 32);
-                    entry = min(entry, max(t0, from)); exit = max(exit, min(t1, to));
+                    entry = min(entry, max(stretch.x, from)); exit = max(exit, min(stretch.y, to));
                 }
                 return found;
+            }
+            #else
+            // A long trail: thin, so the bounding spheres of its chunks are mostly empty, and with the strands of many nozzles side by side every sample tested hundreds of
+            // capsules. A ray finds out once which ones it touches and from where to where; its samples test only those.
+            // An entry of the list stands for a chunk (8 neighbours): x = its number * 256 + one bit for each capsule on the view ray, y = from where to where,
+            // z = two chunks on the light ray of the present sample (nothing may be lost there, its shadow would flash), 16 bits each: the number * 128 + bit 0, 2, 4 or 6
+            // for each pair of capsules (512 chunks = CapsuleTrail.MaxSegments). Every pixel pays for the size of the list, also one without smoke: 1 KB took 4.5 ms at 1080p.
+            #define RAY_CHUNKS 32
+            static uint3 gList[RAY_CHUNKS];
+            static int gViewCount, gLightCount;
+            static float gAlong;                           // how far along the view ray the present sample lies
+
+            // two distances in one word, as 16 bit floats in units of 256 m (up to 16 000 km), rounded outwards
+            uint PackStretch(float2 stretch) { return f32tof16(max(stretch.x, 0.0) * (0.999 / 256.0)) | (f32tof16(stretch.y * (1.001 / 256.0)) << 16); }
+            float2 UnpackStretch(uint packed) { return float2(f16tof32(packed), f16tof32(packed >> 16)) * 256.0; }
+
+            uint TouchedCapsules(float3 o, float3 d, int chunk, float from, float to, out float2 stretch)
+            {
+                uint touched = 0u;
+                stretch = float2(1e9, 0.0);
+                float t0, t1;
+                [branch] if (RaySphere(o, d, _TrChunk[chunk], t0, t1) && t0 <= to && t1 >= from)
+                    [loop] for (int i = 0; i < min(8, _TrSegCount - chunk * 8); i++)
+                    {
+                        if (_TrCostView > 0.5) gCandidateTests++;
+                        float2 one;
+                        if (!RayCapsule(o, d, chunk * 8 + i, from, to, one)) continue;
+                        touched |= 1u << i;
+                        stretch = float2(min(stretch.x, one.x), max(stretch.y, one.y));
+                    }
+                return touched;
+            }
+
+            // Returns how far along the ray the list is complete: when it is full only the nearest chunks stay, and the march looks again from there.
+            // entry, exit = where the smoke on the ray begins and ends, also that which found no room.
+            float FindViewCapsules(float3 o, float3 d, float from, float to, out float entry, out float exit)
+            {
+                float complete = to;
+                entry = to; exit = from;
+                gViewCount = 0;
+                uint2 blocks = TrailRayCandidates(o, d, to, _TrBlockCount);
+                [loop] while (any(blocks != 0u))
+                {
+                    int b = PopBlock(blocks);
+                    [loop] for (int c = b * 8; c < min(b * 8 + 8, _TrChunkCount); c++)
+                    {
+                        float2 stretch;
+                        uint touched = TouchedCapsules(o, d, c, from, to, stretch);
+                        if (touched == 0u) continue;
+                        entry = min(entry, max(stretch.x, from)); exit = max(exit, min(stretch.y, to));
+                        if (stretch.x > complete) continue;
+                        int slot = gViewCount;
+                        if (slot < RAY_CHUNKS) gViewCount++;
+                        else
+                        {
+                            slot = 0;
+                            float last = -1.0;
+                            [loop] for (int j = 0; j < RAY_CHUNKS; j++)
+                            {
+                                float start = UnpackStretch(gList[j].y).x;
+                                if (start > last) { last = start; slot = j; }
+                            }
+                            complete = min(complete, max(stretch.x, last));
+                            if (stretch.x >= last) continue;
+                        }
+                        gList[slot].xy = uint2(uint(c) * 256u + touched, PackStretch(stretch));
+                    }
+                }
+                return max(complete, min(from + 2.0, to));      // more of them than fit in one place: they lie in one another there, the rest adds next to nothing
+            }
+
+            void FindLightCapsules(float3 p, float3 direction, float reach, uint2 blocks)
+            {
+                gLightCount = 0;
+                [loop] while (any(blocks != 0u))
+                {
+                    int b = PopBlock(blocks);
+                    [loop] for (int c = b * 8; c < min(b * 8 + 8, _TrChunkCount) && gLightCount < 2 * RAY_CHUNKS; c++)
+                    {
+                        float2 stretch;
+                        uint touched = TouchedCapsules(p, direction, c, 0.0, reach, stretch);
+                        if (touched == 0u) continue;
+                        uint light = uint(c) * 128u + ((touched | touched >> 1) & 0x55u), slot = uint(gLightCount) >> 1;
+                        gList[slot].z = (gLightCount & 1) == 0 ? light : gList[slot].z | light << 16;
+                        gLightCount++;
+                    }
+                }
             }
             #endif
 
@@ -495,7 +588,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 return dot(toB, toB) * ra * ra < fromA * rb * rb ? 1.0 : 0.0;
             }
 
-            float Profile(float3 p, uint2 blockMask, bool viewRay, float axisMotionWeight, out float radius, out float dmul, out float gap, out float samplingRadius)
+            float Profile(float3 p, bool viewRay, float axisMotionWeight, out float radius, out float dmul, out float gap, out float samplingRadius)
             {
                 float prof = 0.0, sumW = 0.0, sumWr = 0.0, sumP = 0.0;
                 float3 sumWd = float3(0.0, 0.0, 0.0), sumWv = float3(0.0, 0.0, 0.0);
@@ -535,19 +628,23 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         {
                             int s = PopBlock(segments);
                 #else
-                while (any(blockMask != 0u))
+                int found = viewRay ? gViewCount : gLightCount;
+                [loop] for (int j = 0; j < found; j++)
                 {
-                    int b = PopBlock(blockMask);
-                    float4 bs = _TrBlock[b];
-                    float3 bd = p - bs.xyz;
-                    if (dot(bd, bd) > bs.w * bs.w) { if (viewRay) gap = min(gap, sqrt(dot(bd, bd)) - bs.w); continue; }
-                    for (int c = b * 8; c < b * 8 + 8 && c < _TrChunkCount; c++)
+                    uint3 item = gList[viewRay ? j : j >> 1];
+                    uint light = (j & 1) == 0 ? item.z & 0xffffu : item.z >> 16;
+                    uint chunk = viewRay ? item.x >> 8 : light >> 7, touched = viewRay ? item.x & 255u : (light & 0x55u) * 3u;
+                    if (viewRay)
                     {
-                        float4 cs = _TrChunk[c];
-                        float3 cd = p - cs.xyz;
-                        if (dot(cd, cd) > cs.w * cs.w) { if (viewRay) gap = min(gap, sqrt(dot(cd, cd)) - cs.w); continue; }
-                        for (int s = c * 8; s < c * 8 + 8 && s < _TrSegCount; s++)
+                        float2 stretch = UnpackStretch(item.y);
+                        if (gAlong < stretch.x) { gap = min(gap, stretch.x - gAlong); continue; }
+                        if (gAlong > stretch.y) continue;
+                    }
+                    {
+                        [loop] while (touched != 0u)
                         {
+                            int s = int(chunk) * 8 + firstbitlow(touched);
+                            touched &= touched - 1u;
                             if (_TrCostView > 0.5) gCandidateTests++;
                 #endif
                             float4 A = _TrSeg[s * TR_SEG_STRIDE], B = _TrSeg[s * TR_SEG_STRIDE + 1], M = _TrSeg[s * TR_SEG_STRIDE + 2];
@@ -696,10 +793,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 return lerp(fixedLobes, mixed, share);
             }
 
-            float Density(float3 p, uint2 blockMask, out float prof, out float radius, out float noiseProf, out float gap, out float samplingRadius, bool lite, bool viewRay, float axisMotionWeight, float foot)
+            float Density(float3 p, out float prof, out float radius, out float noiseProf, out float gap, out float samplingRadius, bool lite, bool viewRay, float axisMotionWeight, float foot)
             {
                 float dmul;
-                prof = Profile(p, blockMask, viewRay, axisMotionWeight, radius, dmul, gap, samplingRadius);
+                prof = Profile(p, viewRay, axisMotionWeight, radius, dmul, gap, samplingRadius);
                 noiseProf = 0.0;
                 if (viewRay && gap > 0.0) prof = 0.0;          // in the empty skin of every capsule here
                 if (prof <= 0.0) return 0.0;
@@ -801,68 +898,25 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float3 camFwd = -UNITY_MATRIX_V[2].xyz;
                 float tScene = raw0 > 0.0 ? eye / max(dot(Dw, camFwd), 1e-4) : 1e9;
 
-                // Keep exact block intersections and use their span to lay out
-                // narrower depth slices near the eye. The chunks refine each list.
-                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
-                uint2 rayCandidates = uint2(1u, 0u);
-                #else
-                uint2 rayCandidates = TrailRayCandidates(o, d, tScene, _TrBlockCount);
-                #endif
-                uint2 rayBlocks = uint2(0u, 0u);
-                float blockMin = tScene, blockMax = 0.0;
-                while (any(rayCandidates != 0u))
-                {
-                    int b = PopBlock(rayCandidates);
-                    float entry, exit;
-                    if (!RaySphere(o, d, _TrBlock[b], entry, exit) || entry >= tScene) continue;
-                    AddTrailBlock(rayBlocks, b);
-                    blockMin = min(blockMin, max(entry, 0.0));
-                    blockMax = max(blockMax, min(exit, tScene));
-                }
-
-                float span = blockMax - blockMin;
-                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
-                const bool sliced = false;
-                #else
-                bool sliced = _TrDepthSlices > 0.5 && _TrDebug < 1.5 && span >= 256.0 &&
-                    countbits(rayBlocks.x) + countbits(rayBlocks.y) >= 4u;
-                #endif
-                float4 sliceEnds = blockMin + span * float4(0.125, 0.375, 0.625, 1.0);
-                float4 sliceStarts = float4(blockMin, sliceEnds.xyz);
-                uint4 sliceLow = uint4(0u, 0u, 0u, 0u);
-                uint4 sliceHigh = uint4(0u, 0u, 0u, 0u);
-                uint2 mask = uint2(0u, 0u);
                 float tmin = tScene, tmax = 0.0;
-                [loop] while (any(rayBlocks != 0u))
+                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                [loop] for (int c = 0; c < min(8, _TrChunkCount); c++)
                 {
-                    int b = PopBlock(rayBlocks);
-                    for (int c = b * 8; c < min(b * 8 + 8, _TrChunkCount); c++)
-                    {
-                        float t0, t1;
-                        if (!RaySphere(o, d, _TrChunk[c], t0, t1) || t0 >= tScene) continue;
-                        AddTrailBlock(mask, b);
-                        tmin = min(tmin, max(t0, 0.0));
-                        tmax = max(tmax, t1);
-                        if (sliced)
-                        {
-                            // Include grazing and shared slice edges in both masks.
-                            uint4 intersects = uint4(t0 - 0.05 <= sliceEnds) & uint4(t1 + 0.05 >= sliceStarts);
-                            uint bit = 1u << (b & 31);
-                            if (b < 32) sliceLow |= intersects * bit;
-                            else sliceHigh |= intersects * bit;
-                        }
-                    }
+                    float t0, t1;
+                    if (!RaySphere(o, d, _TrChunk[c], t0, t1) || t0 >= tScene) continue;
+                    tmin = min(tmin, max(t0, 0.0));
+                    tmax = max(tmax, t1);
                 }
                 tmax = min(tmax, tScene);
                 if (tmax <= tmin) discard;
-                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
                 float entry, exit;
                 gViewSegments = SegmentsOnRay(o, d, tmin, tmax, entry, exit);
                 if (!any(gViewSegments != 0u)) discard;
                 tmin = entry; tmax = exit;
-                #endif
-                #if !defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
-                sliced = sliced && (any(sliceLow != mask.x) || any(sliceHigh != mask.y));
+                #else
+                float complete = FindViewCapsules(o, d, 0.0, tScene, tmin, tmax);
+                tmax = min(tmax, tScene);
+                if (tmax <= tmin) discard;
                 #endif
                 float cosS = dot(d, sunL);
                 float directPh = 0.2 * HG(cosS, 0.8);
@@ -887,29 +941,19 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 int maxSteps = clamp((int)_TrQuality.x, 96, 750);
                 int iters = 0, denseN = 0;
                 float carried = 0.0;                    // see DitheredAdvance
-                int slice = 0;
-                float sliceEnd = sliced ? min(sliceEnds.x, tmax) : tmax;
-                uint2 sampleMask = sliced ? uint2(sliceLow.x, sliceHigh.x) : mask;
                 [loop]
                 for (int k = 0; k < maxSteps; k++)
                 {
                     if (tt >= tmax || T < 0.02) break;
-                    [branch] if (sliced && (tt >= sliceEnd || !any(sampleMask != 0u)))
+                    #if !defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                    [branch] if (tt >= complete)
                     {
-                        [loop] while (slice < 3 && (tt >= sliceEnd || !any(sampleMask != 0u)))
-                        {
-                            if (!any(sampleMask != 0u) && tt < sliceEnd)
-                            {
-                                tt = sliceEnd;
-                                litTick = 0;
-                                carried = 0.0;
-                            }
-                            slice++;
-                            sliceEnd = slice < 3 ? min(sliceEnds[slice], tmax) : tmax;
-                            sampleMask = uint2(sliceLow[slice], sliceHigh[slice]);
-                        }
-                        if (tt >= tmax || !any(sampleMask != 0u)) break;
+                        float entry, exit;
+                        complete = FindViewCapsules(o, d, tt, tScene, entry, exit);
+                        if (gViewCount == 0) break;
                     }
+                    gAlong = tt;
+                    #endif
                     iters++;
                     float3 p = o + d * tt;
                     float prof, rad, nprof, gap, samplingRadius;
@@ -917,7 +961,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     // Light rays do not contribute motion. On the primary ray, damp
                     // axial translation close to the eye while retaining radial motion.
                     float axisMotionWeight = _TrMotionEnabled > 0.5 ? smoothstep(0.0, 18.0, tt) : -1.0;
-                    float den = Density(p, sampleMask, prof, rad, nprof, gap, samplingRadius,
+                    float den = Density(p, prof, rad, nprof, gap, samplingRadius,
                         false, true, axisMotionWeight, max(ds, 0.1));
                     float3 pdisp = gPrevDisp;
                     float heat = gHeat;
@@ -943,10 +987,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         litTick = 0;                           // no gas here: the light of the last sample belongs to another piece of smoke
                         if (jump)
                         {
-                            // A jump is not dithered (nothing is integrated over it), the dither starts again where it lands. Only a jump stops at the end of the depth slice:
-                            // the distance to the nearest bound knows nothing of the blocks of the next one
+                            // A jump is not dithered (nothing is integrated over it), the dither starts again where it lands. Only a jump stops where the list of capsules ends
                             carried = 0.0;
-                            tt = sliced ? min(tt + ds, sliceEnd) : tt + ds;
+                            #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                            tt += ds;
+                            #else
+                            tt = tt < complete ? min(tt + ds, complete) : tt + ds;
+                            #endif
                         }
                         else tt += DitheredAdvance(ds, ditherK, carried);
                         continue;
@@ -956,7 +1003,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     ds = max(clamp((0.075 * stepRadius + tt * stepDistanceScale) * lowT, 0.1, 80.0), min((tmax - tt) / float(max(maxSteps - k, 1)), stepRadius * 0.35));
                     // No smoke here yet: the more the noise takes away (nprof), the farther the next smoke
                     if (den <= 0.0005) ds = max(ds, stepRadius * min(-0.35 * nprof, 0.2));
-                    // This sample stands for the stretch to the next one. NOT cut at the end of the depth slice (the next sample takes the list of its own slice): cut there, the
+                    // This sample stands for the stretch to the next one. NOT cut where the list of capsules ends (the next sample takes a new one): cut there, the
                     // samples of neighbouring rays met at one depth. The last stretch ends where the ray ends (the scene behind the smoke)
                     float advance = DitheredAdvance(ds, ditherK, carried);
                     float stretch = min(advance, tmax - tt);
@@ -985,6 +1032,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
                         float sunEntry, sunExit;
                         gSunSegments = sampleSun ? SegmentsOnRay(p, sunL, 0.0, Ls, sunEntry, sunExit) : uint2(0u, 0u);
+                        #else
+                        FindLightCapsules(p, sunL, Ls, sunMask);
                         #endif
                         int sunSamples = clamp((int)(tt < 250.0 ? _TrQuality.y : _TrQuality.z), 1, 6);
                         #if defined(RPT_USE_PHYSICAL_LIGHT)
@@ -1009,7 +1058,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                                 float tj = stepUnit * float(j * j) + stepW * lightJit;
                                 float sampleWeight = j == 0 ? stepW - 0.5 * firstDist : stepW;
                                 float pr2, r2, np2, g2, sampleRadius;
-                                dl += sampleWeight * Density(p + sunL * tj, sunMask, pr2, r2, np2, g2, sampleRadius, true, false, -1.0, stepW);
+                                dl += sampleWeight * Density(p + sunL * tj, pr2, r2, np2, g2, sampleRadius, true, false, -1.0, stepW);
                             }
                             lightJit = frac(lightJit + 0.61803398875);      // the next dithered offset (every light march gets its own)
                         }
@@ -1032,11 +1081,16 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         float dlu = 0.0;
                         // Physical lighting uses sky ambient directly: this occlusion is only consumed by the palette path.
                         [branch] if (sampleSky && (any(skyMask != 0u) || _TrDebug > 1.5))
+                        {
+                        #if !defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                        FindLightCapsules(p, upL, Ls * 0.4, skyMask);
+                        #endif
                         for (int ju = 0; ju < 2; ju++)
                         {
                             float tu = Ls * 0.4 * (ju + 0.5) / 2.0;
                             float pu, ru, nu, gu, sampleRadius;
-                            dlu += Density(p + upL * tu, skyMask, pu, ru, nu, gu, sampleRadius, true, false, -1.0, Ls * 0.2) * (Ls * 0.4 / 2.0);
+                            dlu += Density(p + upL * tu, pu, ru, nu, gu, sampleRadius, true, false, -1.0, Ls * 0.2) * (Ls * 0.4 / 2.0);
+                        }
                         }
                         float skyOcc = exp(-dlu * _TrLook4.x);
                         float litness = lerp(_TrLook2.y, 1.0, pow(saturate(_TrLook2.x * scat * day * _TrLook3.w), _TrLook4.y));

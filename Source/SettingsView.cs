@@ -448,7 +448,6 @@ namespace RaymarchedPlumeTrails
             Slider("ShadowCastDebug", "Cast shadow view", "Shows how the ground shadow is built (0 = normal).", 0f, 5f);
             Tog("TrailSpatialIndex", "Trail spatial index", "Skips empty space in the trail. Switch off only to check a rendering bug.");
             Tog("TrailLightRayCulling", "Light-ray culling", "Skips parts of the trail that cannot shade a point. Switch off only to check a rendering bug.");
-            Tog("TrailDepthSlices", "Depth slices", "Skips empty depth ranges. Switch off only to check a rendering bug.");
 
             Sec(Developer, "EVE clouds");
             Tog("EveCalibOverlay", "Cloud shadow calibration", "Red where the trail sees cloud shadow on the ground (camera under the clouds, look down).");

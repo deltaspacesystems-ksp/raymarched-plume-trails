@@ -407,7 +407,6 @@ namespace RaymarchedPlumeTrails
 
         public static bool TrailSpatialIndex = true;
         public static bool TrailLightRayCulling = true;
-        public static bool TrailDepthSlices = true;
         public static bool TrailCostDebug = false;
         public static float ShadowCastDebug = 0f;
 

@@ -115,16 +115,18 @@ $axis = [UnityEngine.Vector3[]]@((& $v 0 -1 0), (& $v 0 -1 0), (& $v 0 -1 0), (&
 $label = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist').GetMethod('Group').Invoke($null, [object[]]@($pos, $axis, [single[]]@(1, 1, 1, 1), [int]4))
 Check (($label -join ',') -eq '0,0,2,3') "nozzle groups of the mist ($($label -join ','))"
 
-$insert = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('InsertSorted', [Reflection.BindingFlags]'NonPublic,Static').MakeGenericMethod([int])
-$sorted = New-Object 'System.Collections.Generic.List[int]'
-foreach ($v in 5, 1, 9, 5, 0, 7) { $null = $insert.Invoke($null, [object[]]@($sorted.psobject.BaseObject, [int]$v, [Comparison[int]] { param($a, $b) $a.CompareTo($b) })) }
-Check (($sorted -join ',') -eq '0,1,5,5,7,9') "trail nodes are not kept in order ($($sorted -join ','))"
+# the nodes of the trail stay in the order of their chain and time, also when the array has to grow
+$trailType = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail'); $nodeType = $trailType.GetNestedType('Node', [Reflection.BindingFlags]'NonPublic')
+$trail = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($trailType)
+$trailType.GetField('nodes', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($trail, [Array]::CreateInstance($nodeType, 2))
+foreach ($p in @(2, 5), @(1, 9), @(2, 1), @(1, 3), @(2, 5), @(0, 7)) { $node = [Activator]::CreateInstance($nodeType); $nodeType.GetField('chain').SetValue($node, [int]$p[0]); $nodeType.GetField('t').SetValue($node, [single]$p[1]); $null = $trailType.GetMethod('Insert', [Reflection.BindingFlags]'NonPublic,Instance').Invoke($trail, [object[]]@($node)) }
+$order = ($trailType.GetField('nodes', [Reflection.BindingFlags]'NonPublic,Instance').GetValue($trail) | Select-Object -First 6 | ForEach-Object { "$($nodeType.GetField('chain').GetValue($_)):$($nodeType.GetField('t').GetValue($_))" }) -join ','
+Check ($order -eq '0:7,1:3,1:9,2:1,2:5,2:5') "trail nodes are not kept in order ($order)"
 
 $far = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('FarEnough', [Reflection.BindingFlags]'NonPublic,Static')
 Check (-not $far.Invoke($null, [object[]]@([Vector3d]::new(0, 0, 0), [Vector3d]::new(3, 0, 0), [single]4)) -and $far.Invoke($null, [object[]]@([Vector3d]::new(0, 0, 0), [Vector3d]::new(5, 0, 0), [single]4))) "thinning keeps a node only when it is far enough from the last one"
 
 # nodes born on one spot with the nozzle turned between them are not on one spot: merging them would straighten the bend
-$nodeType = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetNestedType('Node', [Reflection.BindingFlags]'NonPublic')
 $jet = [Activator]::CreateInstance($mod.GetType('RaymarchedPlumeTrails.TrailJet', $true)); $jet.stopRadius = 10
 $thrownAt = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('Thrown', [Reflection.BindingFlags]'NonPublic,Static')
 $ends = foreach ($side in 1, -1) { $node = [Activator]::CreateInstance($nodeType); $nodeType.GetField('jetDir').SetValue($node, [Vector3d]::new($side, 0, 0)); $nodeType.GetField('jetPush').SetValue($node, [single]1); $nodeType.GetField('jet').SetValue($node, $jet); $thrownAt.Invoke($null, [object[]]@($node)) }
@@ -184,11 +186,12 @@ Check ((AtmosphericEmission $false 0) -eq 1) 'the airless smoke option still emi
 $airless.SetValue($null, $false)
 
 $trail = [Runtime.Serialization.FormatterServices]::GetUninitializedObject($ct)
-foreach ($n in 'chainOf', 'liveTipOf', 'latestNode', 'lastPush', 'nodes', 'renderNodes') { $f = $ct.GetField($n, $priv); $f.SetValue($trail, [Activator]::CreateInstance($f.FieldType)) }
+foreach ($n in 'chainOf', 'liveTipOf', 'latestNode', 'lastPush') { $f = $ct.GetField($n, $priv); $f.SetValue($trail, [Activator]::CreateInstance($f.FieldType)) }
+$ct.GetField('nodes', $priv).SetValue($trail, [Array]::CreateInstance($ct.GetNestedType('Node', [Reflection.BindingFlags]'NonPublic'), 4))
 function Of([string]$n) { , $ct.GetField($n, $priv).GetValue($trail) }
 (Of 'chainOf')[7] = 3; (Of 'liveTipOf')[3] = [Activator]::CreateInstance($ct.GetNestedType('Node', [Reflection.BindingFlags]'NonPublic'))
 foreach ($pair in @(@(7, 8), @(9, 10))) { $null = $ct.GetMethod('Continue', $priv).Invoke($trail, [object[]]$pair) }
-Check ((Of 'chainOf').ContainsKey(8) -and (Of 'nodes').Count -eq 1 -and -not (Of 'chainOf').ContainsKey(10)) 'a chain handed to a new key does not start at the old tip'
+Check ((Of 'chainOf').ContainsKey(8) -and (Of 'nodeCount') -eq 1 -and -not (Of 'chainOf').ContainsKey(10)) 'a chain handed to a new key does not start at the old tip'
 
 $mist = $mod.GetType('RaymarchedPlumeTrails.AltitudeMist')
 function HeightOf($alt, $from) { $mist.GetMethod('Height').Invoke($null, [object[]]@([double]$alt, [double]$from, [double]150000)) }

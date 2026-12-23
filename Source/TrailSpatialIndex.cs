@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace RaymarchedPlumeTrails
@@ -11,27 +9,13 @@ namespace RaymarchedPlumeTrails
         private const int Capacity = CapsuleTrail.MaxSegments / 64;
         private const float BoundsPadding = 0.01f;
         private readonly int[] order = new int[Capacity];
-        private readonly BlockComparer comparer = new BlockComparer();
         private int count;
         public Vector4[] Data { get; } = new Vector4[(2 * Capacity - 1) * 2];
-
-        private sealed class BlockComparer : IComparer<int>
-        {
-            public Vector4[] Blocks;
-            public int Axis;
-
-            public int Compare(int a, int b)
-            {
-                int comparison = Blocks[a][Axis].CompareTo(Blocks[b][Axis]);
-                return comparison != 0 ? comparison : a.CompareTo(b);
-            }
-        }
 
         public int Build(Vector4[] blocks, int blockCount)
         {
             if (blockCount < 1 || blockCount > Capacity) return 0;
             count = 0;
-            comparer.Blocks = blocks;
             for (int i = 0; i < blockCount; i++) order[i] = i;
             BuildBranch(blocks, 0, blockCount);
             return count;
@@ -63,8 +47,15 @@ namespace RaymarchedPlumeTrails
             else
             {
                 Vector3 span = maxCenter - minCenter;
-                comparer.Axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2;
-                Array.Sort(order, start, length, comparer);
+                int axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2;
+                // by hand: at most 64 of them, and Array.Sort left garbage at every branch of every frame
+                for (int i = start + 1; i < start + length; i++)
+                {
+                    int moving = order[i], at = i;
+                    float key = blocks[moving][axis];
+                    for (; at > start && (blocks[order[at - 1]][axis] > key || (blocks[order[at - 1]][axis] == key && order[at - 1] > moving)); at--) order[at] = order[at - 1];
+                    order[at] = moving;
+                }
                 int leftLength = length / 2;
                 BuildBranch(blocks, start, leftLength);
                 BuildBranch(blocks, start + leftLength, length - leftLength);

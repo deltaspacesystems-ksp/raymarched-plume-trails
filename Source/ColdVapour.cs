@@ -51,7 +51,7 @@ namespace RaymarchedPlumeTrails
         private void LateUpdate()
         {
             float now = Time.time;
-            puffs.RemoveAll(p => p.body == null || now - p.born >= p.law.life);
+            for (int i = puffs.Count - 1; i >= 0; i--) if (puffs[i].body == null || now - puffs[i].born >= puffs[i].law.life) puffs.RemoveAt(i);
             bool on = puffs.Count > 0 && ModSettings.Enabled && ShaderCache.ColdVapourShader != null;
             if (on && go == null) Create();
             if (go == null) return;
