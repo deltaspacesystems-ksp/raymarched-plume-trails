@@ -475,17 +475,17 @@ namespace RaymarchedPlumeTrails
         {
             CelestialBody world = vessel.mainBody;
             siteAt = world.GetWorldSurfacePosition(siteLatitude, siteLongitude, siteAltitude);
-            if ((vessel.situation == Vessel.Situations.PRELAUNCH || !string.IsNullOrEmpty(vessel.landedAt)) && (!hasSite || (vessel.CoMD - siteAt).magnitude > 20.0))
-                SetSite(world, vessel.CoMD);
             EngineClusterUtils.Below under = EngineClusterUtils.Beneath(samples, vessel.upAxis);
             float left = under.thrust - inTrenches;
             if (left <= 1f) return;
             Vector3 at = under.at, along = under.along, up = vessel.upAxis;
             float distance; Vector3 slope; Collider surface;
             if (!SurfaceProbe.Along(at, along, GroundReach, out distance, out slope, out surface)) return;
-            if (!OnSite(at))
+            bool built = surface.GetComponentInParent<PQ>() == null, stands = vessel.situation == Vessel.Situations.PRELAUNCH || !string.IsNullOrEmpty(vessel.landedAt);
+            if (built && stands && (!hasSite || (vessel.CoMD - siteAt).magnitude > 20.0)) SetSite(world, vessel.CoMD);
+            else if (!OnSite(at))
             {
-                if (surface.GetComponentInParent<PQ>() != null) return;
+                if (!built) return;
                 SetSite(world, at + along * distance);
             }
 
