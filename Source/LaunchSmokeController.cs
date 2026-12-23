@@ -10,7 +10,7 @@ namespace RaymarchedPlumeTrails
     {
         public float clusterDistanceThreshold = 3.5f;
         public float spawnMaxAltitude = 120000f;
-        public float minThrottle = 0.15f;
+        public float minThrottle = 0.01f;      // the smoke thins out by itself down to here (EmissionForThrust): at 0.15 it still had a third of its density, and the trail broke into dashes
 
         private class TrackedGroup
         {

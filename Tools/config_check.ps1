@@ -132,6 +132,14 @@ $thrownAt = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('Thrown
 $ends = foreach ($side in 1, -1) { $node = [Activator]::CreateInstance($nodeType); $nodeType.GetField('jetDir').SetValue($node, [Vector3d]::new($side, 0, 0)); $nodeType.GetField('jetPush').SetValue($node, [single]1); $nodeType.GetField('jet').SetValue($node, $jet); $thrownAt.Invoke($null, [object[]]@($node)) }
 Check ([Math]::Abs($ends[0].x - 50) -lt 0.01 -and [Math]::Abs($ends[1].x + 50) -lt 0.01) "thrown smoke is compared where it lands ($($ends[0].x), $($ends[1].x))"
 
+# a node is left out only where nobody sees it: not at the turning point of smoke thrown down and back up (its neighbours lie close together there), not where the density changes
+$skip = $trailType.GetMethod('CanSkipNode', [Reflection.BindingFlags]'NonPublic,Static')
+function LeavesOut($heights, $densities) {
+    $three = foreach ($k in 0..2) { $node = [Activator]::CreateInstance($nodeType); $nodeType.GetField('rel').SetValue($node, [Vector3d]::new(0, 600000 + $heights[$k], 0)); $nodeType.GetField('dens').SetValue($node, [single]$densities[$k]); $nodeType.GetField('radius').SetValue($node, [single]60); $nodeType.GetField('t').SetValue($node, [single](0.1 * $k)); $node }
+    $skip.Invoke($null, [object[]]@($three[0], $three[1], $three[2], [single]10, [single]1))
+}
+Check ((LeavesOut 0, 10, 20 1, 1, 1) -and -not (LeavesOut 0, -50, 10 1, 1, 1) -and -not (LeavesOut 0, 10, 20 0.3, 1, 1)) "nodes of the trail are left out where it can be seen"
+
 $cap = $mod.GetType('RaymarchedPlumeTrails.TrailGpuGeometry').GetMethod('SegmentDistance', [Reflection.BindingFlags]'NonPublic,Static')
 $off = $cap.Invoke($null, [object[]]@([UnityEngine.Vector3]::new(50, 30, 0), [UnityEngine.Vector4]::new(0, 0, 0, 10), [UnityEngine.Vector4]::new(100, 0, 0, 10)))
 Check ($off -gt 12 -and $off -lt 20) "distance from the camera to a capsule of smoke ($off)"
