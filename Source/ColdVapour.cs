@@ -9,7 +9,7 @@ namespace RaymarchedPlumeTrails
 #endif
     public class ColdVapour : MonoBehaviour
     {
-        private const int Most = 192;                // PUFFS in ColdVapour.shader
+        private const int Most = 256;                // PUFFS in ColdVapour.shader
 
         private struct Puff { public CryoLaw.Vapour law; public CelestialBody body; public Vector3d at; public Vector3 jet, wind; public float born, dens, drop, seed; }      // at, jet, wind: in the frame of the body
         private static readonly List<Puff> puffs = new List<Puff>();
@@ -59,11 +59,13 @@ namespace RaymarchedPlumeTrails
                 if (i >= puffs.Count) { place[i] = along[i] = seeds[i] = Vector4.zero; continue; }
                 Puff p = puffs[i];
                 float age = now - p.born, radius = p.law.RadiusAt(age);
-                Vector3 up = ((Vector3)p.at).normalized, drift = p.jet * p.law.Way(age) + p.wind * age;
-                float sunk = Mathf.Min(p.law.fall * age, Mathf.Max(p.drop - 0.35f * radius, 0f));
+                Vector3 up = ((Vector3)p.at).normalized, across = Vector3.Cross(up, p.wind).normalized;
+                Vector3 drift = p.jet * p.law.Way(age) + p.wind * (age + CryoLaw.Wander(p.born, age, 0) / CryoLaw.Wind) + across * CryoLaw.Wander(p.born, age, 1);
+                float rise = CryoLaw.Wander(p.born, age, 2);
+                float falls = p.law.fall * age - rise, sunk = Mathf.Min(falls, Mathf.Max(p.drop - 0.35f * radius, 0f));
                 Quaternion toWorld = p.body.bodyTransform.rotation;
                 Vector3 at = (Vector3)(p.body.position + CapsuleTrail.Rot(p.body) * p.at) + toWorld * (drift - up * sunk);      // doubles: a planet can be 6000 km wide
-                Vector3 run = p.jet * p.law.Jet.SpeedAt(age) + p.wind - up * (sunk < p.law.fall * age ? 0f : p.law.fall);
+                Vector3 run = p.jet * p.law.Jet.SpeedAt(age) + p.wind - up * (sunk < falls ? 0f : p.law.fall);
                 Vector3 half = toWorld * run.normalized * p.law.Stretch(age);
                 place[i] = new Vector4(at.x, at.y, at.z, radius);
                 along[i] = new Vector4(half.x, half.y, half.z, p.dens * p.law.DepthAt(age));

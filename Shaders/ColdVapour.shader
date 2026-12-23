@@ -20,7 +20,7 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
             #pragma fragment frag
             #include "UnityCG.cginc"
 
-            #define PUFFS 192              // ColdVapour.Most
+            #define PUFFS 256              // ColdVapour.Most
             sampler3D _RaymarchedPlumeTrailsNoise;
             float _NoiseTilePeriod;
             sampler2D_float _CameraDepthTexture;

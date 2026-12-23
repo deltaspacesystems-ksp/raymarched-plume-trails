@@ -33,9 +33,9 @@ foreach ($name in 'Vent', 'Wisp', 'Column', 'Pool') {
     # two puffs that follow one another overlap, at every age: no string of beads
     foreach ($age in 0, 0.7, 3, 7) { $gap = [math]::Abs($v.Way($age + $v.every) - $v.Way($age)); $reach = $v.RadiusAt($age) + $v.RadiusAt($age + $v.every) + $v.Stretch($age) + $v.Stretch($age + $v.every); Check ($gap -lt $reach) "$name holds together at $age s ($gap of $reach m)" }
 }
-# all that a full Starship gives off at once fits into the 192 puffs of ColdVapour (booster and ship, two tanks and two vents each)
-$count = 0; foreach ($x in @('Vent', 4), @('Wisp', 4), @('Column', 1), @('Pool', $L::Pools)) { $v = $L::($x[0])(4.5); $count += $x[1] * [math]::Ceiling($v.life / $v.every) }
-Check ($count -le 192) "a Starship needs $count puffs"
+# all that a full Starship gives off at once fits into the 256 puffs of ColdVapour (booster and ship, two tanks and four vents each)
+$count = 0; foreach ($x in @('Vent', 8), @('Wisp', 4), @('Column', 1), @('Pool', $L::Pools)) { $v = $L::($x[0])(4.5); $count += $x[1] * [math]::Ceiling($v.life / $v.every) }
+Check ($count -le 256) "a Starship needs $count puffs"
 $open = 0; for ($t = 0; $t -lt 600; $t += 0.5) { $o = $L::Open($t, 1); Check ($o -ge 0 -and $o -le 1) 'a vent is between shut and open'; $open += $o / 1200 }
 Check ($open -gt 0.4 -and $open -lt 0.95) "a vent is open for most of the time, not always ($open)"
 if ($failed) { "$failed checks failed"; exit 1 }
