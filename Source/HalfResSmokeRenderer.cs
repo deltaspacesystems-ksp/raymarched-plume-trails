@@ -48,6 +48,27 @@ namespace RaymarchedPlumeTrails
         }
     }
 
+    // A flame or a mist flies with its engine: where it was a frame ago, against the planet (as the shaders of the volumes want it, ScreenStep)
+    internal class Carried
+    {
+        private CelestialBody body;
+        private Vector3d at;
+        private QuaternionD turn;
+        private int frame = -2;
+
+        // from a place of the effect now to the same place of it a frame ago (all in the world of now); it stands still if it was not drawn then
+        public Matrix4x4 Before(CelestialBody on, Vector3 place, Quaternion rotation)
+        {
+            QuaternionD planet = CapsuleTrail.Rot(on), back = QuaternionD.Inverse(planet);
+            Matrix4x4 before = Matrix4x4.identity;
+            if (body == on && frame == Time.frameCount - 1)
+                before = Matrix4x4.TRS((Vector3)(on.position + planet * at), (Quaternion)(planet * turn) * Quaternion.Inverse(rotation), Vector3.one) * Matrix4x4.Translate(-place);
+            body = on; frame = Time.frameCount;
+            at = back * ((Vector3d)place - on.position); turn = back * (QuaternionD)rotation;
+            return before;
+        }
+    }
+
     // Draws the smoke into a reduced-resolution buffer and composites it back.
     //
     // Sample count is the quality ceiling - the same shader renders as flat plates at 12
@@ -202,7 +223,7 @@ namespace RaymarchedPlumeTrails
                 && Mathf.Abs(cam.fieldOfView - st.prevFov) < 0.01f
                 && Mathf.Abs(cam.aspect - st.prevAspect) < 0.001f;
 
-            // Where a point that is at rest relative to the BODY was, in last frame's view
+            // For ScreenStep in the shaders of the volumes. Where a point that is at rest relative to the BODY was, in last frame's view
             // space: back out of the current view, through the body's own motion since
             // then (rotation, floating-origin shifts and Krakensbane all show up here),
             // into the previous view. Smoke sits still in the air, and the air sits still

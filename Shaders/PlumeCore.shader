@@ -339,6 +339,17 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 }
             }
 
+            // How far a place of the smoke has moved on the screen since the last picture (uv), 'before' = where it was then, against the planet. 9 = it was behind
+            // the camera: the temporal resolve (SmokeComposite) then has nothing to look up. _PlumeReprojView: HalfResSmokeRenderer
+            float4x4 _PlumeReprojView;
+            float4x4 _PlumeBefore;      // from a place of the flame now to where it was a frame ago: it flies with its engine
+            float2 ScreenStep(float3 now, float3 before)
+            {
+                float3 a = mul(UNITY_MATRIX_V, float4(now, 1.0)).xyz, b = mul(_PlumeReprojView, mul(UNITY_MATRIX_V, float4(before, 1.0))).xyz;
+                if (max(a.z, b.z) > -0.05) return 9.0;
+                return (b.xy / -b.z - a.xy / -a.z) * float2(unity_CameraProjection._11, unity_CameraProjection._22) * 0.5;
+            }
+
             struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };
 
             FragOut frag (v2f i)
@@ -417,7 +428,8 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 }
                 // tone compression keeps the hot core from clipping flat
                 float3 Lc = 1.0 - exp(-L * _PlumeD.w);
-                fo.aux = float4(distAcc, distW, 0.0, 0.0);
+                float3 mid = O + D * (distAcc / max(distW, 1e-5));
+                fo.aux = float4(distAcc, distW, ScreenStep(mid, mul(_PlumeBefore, float4(mid, 1.0)).xyz) * distW);
                 fo.col = fixed4(Lc, 1.0 - T);
                 return fo;
             }

@@ -69,6 +69,16 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
             // the second mip: samples scattered over the finest one (16 MB) miss the cache of the card, and took most of the time
             float Nz(float3 p) { return tex3Dlod(_RaymarchedPlumeTrailsNoise, float4(p / _NoiseTilePeriod, 1.0)).r; }
 
+            // How far a place of the smoke has moved on the screen since the last picture (uv), 'before' = where it was then, against the planet. 9 = it was behind
+            // the camera: the temporal resolve (SmokeComposite) then has nothing to look up. _PlumeReprojView: HalfResSmokeRenderer
+            float4x4 _PlumeReprojView;
+            float2 ScreenStep(float3 now, float3 before)
+            {
+                float3 a = mul(UNITY_MATRIX_V, float4(now, 1.0)).xyz, b = mul(_PlumeReprojView, mul(UNITY_MATRIX_V, float4(before, 1.0))).xyz;
+                if (max(a.z, b.z) > -0.05) return 9.0;
+                return (b.xy / -b.z - a.xy / -a.z) * float2(unity_CameraProjection._11, unity_CameraProjection._22) * 0.5;
+            }
+
             struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };
 
             FragOut frag (v2f i)
@@ -115,7 +125,8 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
                 float mu = saturate(dot(D, sun));
                 float3 light = _VapourSun.rgb * (sunny * (0.8 + 0.9 * mu * mu * mu * mu)) + _VapourSky.rgb + i.lamps;
                 fo.col = fixed4(_PuffTint[id].rgb * light * alpha, alpha);
-                fo.aux = float4((near > 0.0 ? near : t0) * alpha, alpha, 0.0, 0.0);
+                float away = near > 0.0 ? near : t0;
+                fo.aux = float4(away, 1.0, ScreenStep(O + D * away, O + D * away)) * alpha;
                 return fo;
             }
             ENDCG

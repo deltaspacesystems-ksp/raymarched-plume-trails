@@ -53,11 +53,11 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             return max(0.2, depth * 0.03);
         }
 
-        // The smoke for one full-resolution pixel. sampleUv is the texel closest in depth (what the temporal resolve reads the smoke's own distance from).
-        float4 SampleSmokeByDepth(float2 uv, out float2 sampleUv, out bool depthEdge)
+        // The smoke for one full-resolution pixel. shift = how far the rays of the small picture went beside the middle of their texels (the jitter). sampleUv is the texel closest in depth (what the temporal resolve reads the smoke's own distance from).
+        float4 SampleSmokeByDepth(float2 uv, float2 shift, out float2 sampleUv, out bool depthEdge)
         {
             float2 texel = abs(_MainTex_TexelSize.xy);
-            float2 grid = uv / texel - 0.5;
+            float2 grid = (uv - shift) / texel - 0.5;
             float2 firstCenter = (floor(grid) + 0.5) * texel;
             float2 frac2 = grid - floor(grid);
             float targetDepth = SceneEyeDepth(uv);
@@ -66,17 +66,17 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             float bestDifference = 1e20, bestDistance = 1e20;
             float4 blended = float4(0, 0, 0, 0);
             float weightSum = 0.0;
-            sampleUv = uv;
+            sampleUv = uv - shift;
 
             [unroll] for (int n = 0; n < 4; n++)
             {
                 float2 offset = float2(n % 2, n / 2);
                 float2 candidate = clamp(firstCenter + offset * texel, 0.5 * texel, 1.0 - 0.5 * texel);
-                float depth = SceneEyeDepth(candidate);
+                float depth = SceneEyeDepth(candidate + shift);
                 nearDepth = min(nearDepth, depth);
                 farDepth = max(farDepth, depth);
                 float difference = abs(depth - targetDepth);
-                float2 delta = (candidate - uv) / texel;
+                float2 delta = (candidate + shift - uv) / texel;
                 float distanceSquared = dot(delta, delta);
                 if (difference < bestDifference || (difference == bestDifference && distanceSquared < bestDistance))
                 {
@@ -95,8 +95,8 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             depthEdge = farDepth - nearDepth > tolerance;
             if (!depthEdge)
             {
-                sampleUv = clamp((floor(uv / texel) + 0.5) * texel, 0.5 * texel, 1.0 - 0.5 * texel);
-                return tex2D(_MainTex, uv);
+                sampleUv = clamp((floor((uv - shift) / texel) + 0.5) * texel, 0.5 * texel, 1.0 - 0.5 * texel);
+                return tex2D(_MainTex, uv - shift);
             }
             return blended / max(weightSum, 1e-5);
         }
@@ -164,7 +164,7 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             {
                 float2 sampledUv;
                 bool depthEdge;
-                float4 smoke = SampleSmokeByDepth(i.uv, sampledUv, depthEdge) * _PlumeOpacity;
+                float4 smoke = SampleSmokeByDepth(i.uv, 0.0, sampledUv, depthEdge) * _PlumeOpacity;
                 if (_PlumeCloudOcc > 0.0 && smoke.a > 1e-4) smoke *= CloudInFront(i.uv, sampledUv);
                 return smoke;
             }
@@ -179,10 +179,9 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
         // the jitter moves the sample point every frame, the history accumulates detail
         // that no single low-resolution frame contains - that is the upscale.
         //
-        // The reprojection uses the smoke's own distance (written by the volume pass into
-        // a second target) rather than the scene depth: the smoke is not a surface, and
-        // reprojecting it as if it sat at the terrain behind it, or at infinity, smears it
-        // as soon as the camera moves.
+        // How far the smoke has moved on the screen is written by the volumes themselves
+        // (ScreenStep, into a second target): smoke hangs in the air, a flame flies with its
+        // engine. The scene depth would not do: the smoke is not a surface.
         // ------------------------------------------------------------------
         Pass
         {
@@ -195,11 +194,8 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
 
             sampler2D _PlumeHistory;     // last frame's resolved result, full resolution
             float4 _PlumeHistory_TexelSize;
-            // previous view space <- current view space, with the body's own motion folded
-            // in (rotation, floating origin, Krakensbane), so it is exact for smoke that is
-            // at rest in the air
-            float4x4 _PlumeReprojView;
             float _PlumeHistoryValid;
+            float4 _PlumeJitter;         // xy: where the rays of this frame went, in texels of the small picture
             float _PlumeFeedback;
 
             struct v2f
@@ -244,13 +240,14 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 float2 uv = i.uv;
                 float2 sampledUv;
                 bool depthEdge;
-                float4 cur = SampleSmokeByDepth(uv, sampledUv, depthEdge);
+                // read where its rays went: taken at the middle of the texels the smoke trembled with the jitter wherever the history is of no use (smoke that rushes by)
+                float2 texel = abs(_MainTex_TexelSize.xy), shift = _PlumeJitter.xy * texel;
+                float4 cur = SampleSmokeByDepth(uv, shift, sampledUv, depthEdge);
                 if (_PlumeHistoryValid < 0.5) return cur;
 
-                float2 texel = abs(_MainTex_TexelSize.xy);
-                float2 base = (floor(uv / texel) + 0.5) * texel;
+                float2 base = (floor((uv - shift) / texel) + 0.5) * texel;
 
-                // This ray met no smoke, so it has no position to reproject: the thickest smoke next to it lends its own. Without it the rim of the smoke
+                // This ray met no smoke, so nothing says how it moved: the thickest smoke next to it lends its motion. Without it the rim of the smoke
                 // had no history in every frame in which the jittered ray just missed it, and thin strands flickered.
                 float4 aux = tex2D(_PlumeAux, sampledUv);
                 [branch] if (aux.y <= 1e-4)
@@ -259,7 +256,7 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                     {
                         float2 nearUv = base + float2(n % 3 - 1, n / 3 - 1) * texel;
                         float4 near_ = tex2Dlod(_PlumeAux, float4(nearUv, 0.0, 0.0));
-                        if (near_.y > aux.y) { aux = near_; sampledUv = nearUv; }
+                        if (near_.y > aux.y) aux = near_;
                     }
                 }
                 if (aux.y <= 1e-4) return cur;
@@ -280,16 +277,7 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                     }
                 }
 
-                // Reproject the ray that supplied the volume depth, then apply only
-                // its displacement to the destination UV to keep subpixel detail.
-                float dist = aux.x / aux.y;
-                float2 p11_22 = float2(unity_CameraProjection._11, unity_CameraProjection._22);
-                float2 p13_23 = float2(unity_CameraProjection._13, unity_CameraProjection._23);
-                float3 viewRay = float3((sampledUv * 2.0 - 1.0 - p13_23) / p11_22, -1.0);
-                float3 vprev = mul(_PlumeReprojView, float4(normalize(viewRay) * dist, 1.0)).xyz;
-                if (-vprev.z <= 0.05) return cur;
-                float2 projectedUv = (vprev.xy / -vprev.z * p11_22 + p13_23) * 0.5 + 0.5;
-                float2 uvPrev = uv + (projectedUv - sampledUv) + aux.zw / aux.y;
+                float2 uvPrev = uv + aux.zw / aux.y;
                 if (any(uvPrev < 0.0) || any(uvPrev > 1.0)) return cur;
 
                 float4 histRaw = SampleHistoryCR(uvPrev);
