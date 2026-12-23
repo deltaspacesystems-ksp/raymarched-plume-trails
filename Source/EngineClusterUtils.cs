@@ -168,7 +168,7 @@ namespace RaymarchedPlumeTrails
                 float t = Mathf.Max(cluster[i].thrustKN, 0.001f);
                 w += t; r += t * cluster[i].flameColor.r; g += t * cluster[i].flameColor.g; b += t * cluster[i].flameColor.b; m += t * cluster[i].lightMul;
             }
-            if (w <= 0f) { color = new Color(1f, 0.56f, 0.22f); mul = 1f; return; }
+            if (w <= 0f) { color = new Color(1f, 0.68f, 0.34f); mul = 1f; return; }
             color = new Color(r / w, g / w, b / w); mul = m / w;
         }
 

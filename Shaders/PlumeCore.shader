@@ -109,6 +109,22 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 return max(r0 + 0.18 * (rbound - r0), 0.5 * r0);
             }
 
+            // Nothing is emitted farther than this from the axis. Generous: the body, its shear layer, the turbulent edge and the bending of the tail all fit inside
+            // how far the eddies can push the tail aside: the long streak is stiffer
+            float Bend(float x) { return Sm(0.7 * _PlumeA.w, 2.2 * _PlumeA.w, x) * (0.9 * _PlumeA.x + lerp(0.12, 0.03, _PlumeG.w) * x) * (1.0 - 0.6 * _PlumeG.w); }
+            float Envelope(float x)
+            {
+                float Lc = _PlumeA.w, spread = _PlumeB.x * (1.0 - 0.5 * _PlumeG.w);
+                float rb = BoundaryRadius(x), b = 0.025 * rb + 0.10 * spread * x;
+                return max(1.6 * (rb + 0.9 * spread * max(0.0, x - 0.6 * Lc) + 2.0 * b) + 1.1 * Bend(x), 1.3 * _PlumeB.w);
+            }
+            // how fast it can widen (metres per metre along the axis), rather too much than too little
+            float EnvelopeSlope()
+            {
+                float De = _PlumeA.x, Lc = _PlumeA.w, k = 6.2831853 / _PlumeA.z, swell = (0.5 * De - clamp(0.5 * _PlumeA.y, 0.36 * De, 0.9 * De)) * k;
+                return 1.6 * (0.2 * sqrt(swell * swell + _PlumeF.x * _PlumeF.x) + 1.1 * _PlumeB.x) + 1.1 * (0.9 * De / Lc + 0.39);
+            }
+
             // emission (rgb per metre) and extinction (per metre) at a point in the plume frame
             void Field(float x, float y, float z, out float sigma, out float3 j)
             {
@@ -121,13 +137,7 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 float sootK = _PlumeD.x, afterburn = _PlumeD.y * _PlumeF.y, gasK = _PlumeD.z;     // no oxygen in the atmosphere: nothing to afterburn with
                 float seed = _PlumeE.x;
 
-                // Early out (performance): far outside the plume's envelope nothing is emitted, so skip every noise lookup. The envelope is
-                // generous - the body, its shear layer, the turbulent edge and the bending of the tail all fit inside.
-                float rbE = BoundaryRadius(x);
-                float bE = 0.025 * rbE + 0.10 * spread * x;
-                float tailE = Sm(0.7 * Lc, 2.2 * Lc, x);
-                float rEnv = 1.6 * (rbE + 0.9 * spread * max(0.0, x - 0.6 * Lc) + 2.0 * bE) + 1.1 * tailE * (0.9 * De + 0.12 * x);
-                if (sqrt(y * y + z * z) > max(rEnv, mdR * 1.3)) return;
+                if (sqrt(y * y + z * z) > Envelope(x)) return;      // before every noise lookup
 
                 // time (wrapped: float precision) and the speed at which the turbulence is SHOWN to move. The real convective speed (Papamoschou & Roshko, computed on
                 // the CPU) is hundreds of m/s: at 30 frames a second a structure then jumps many times its own size each frame and the plume turns into boiling, crawling
@@ -139,7 +149,7 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 float tail = Sm(0.7 * Lc, 2.2 * Lc, x);
                 float3 wq = float3((x - adv) * 0.5, y, z) / (1.6 * De) + seed;
                 float wy = Nz(wq) - 0.5, wz = Nz(wq + float3(5.2, 1.7, 9.1)) - 0.5;
-                float bendK = tail * (0.9 * De + lerp(0.12, 0.03, stk) * x) * (1.0 - 0.6 * stk);
+                float bendK = Bend(x);
                 float rS = sqrt(y * y + z * z);          // the shock cells live in the core: the eddies do not bend them (before the train breaks)
                 y += 1.5 * bendK * wy;
                 z += 1.5 * bendK * wz;
@@ -258,16 +268,18 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                     j += gc * (gasE * 1.6);
                     sigma += 0.004 * gasE;
                 }
+                // What the glow and the sparks have to spread over: a jet that swells in thin air carries no more of them. As strong as at the ground the glow of a swollen one was a yellow ball
+                float swell = min(1.0, 0.5 * De / rb); swell *= swell;
                 // SPARKS: burning particles of the exhaust (alumina in a solid motor) streaking down the plume - sparse bright points, brighter near the core
-                if (_PlumeJ.x > 0.001)
+                if (_PlumeJ.x * swell > 0.002)
                 {
                     float3 sq = float3((x - adv * 1.25) / (1.6 * De + 0.004 * x), y / (0.20 * De), z / (0.20 * De)) + seed * 3.1;
-                    float spk = smoothstep(0.80, 0.93, Nz(sq)) * smoothstep(0.05 * De, 0.9 * rb + 0.02 * x, 1.4 * rb - r + 0.5 * rb);
+                    float spk = swell * smoothstep(0.80, 0.93, Nz(sq)) * smoothstep(0.05 * De, 0.9 * rb + 0.02 * x, 1.4 * rb - r + 0.5 * rb);
                     j += float3(1.0, 0.82, 0.55) * (spk * _PlumeJ.x * (1.0 + 4.0 * decay) * thr);
                     sigma += 0.02 * spk * _PlumeJ.x;
                 }
                 float halo = exp(-pow(r / (1.7 * rb + lerp(0.05, 0.022, stk) * x + 0.25 * De), 2.0)) * decay * thr * Sm(0.0, 0.3 * Lc, x) * (1.0 - Sm(0.45 * _PlumeAxis.w, 0.9 * _PlumeAxis.w, r));
-                j += Blackbody(1650.0) * (0.11 * halo * max(sootK, 0.35));
+                j += Blackbody(1650.0) * (0.11 * swell * halo * max(sootK, 0.35));
                 // fade out over the last part of the drawn length so the plume never ends in a flat cut
                 float endFade = 1.0 - Sm(0.62 * _PlumeFrame.w, _PlumeFrame.w, x);
                 endFade *= endFade;
@@ -409,14 +421,23 @@ Shader "RaymarchedPlumeTrails/PlumeCore"
                 float tt = t0 + 0.5 * ds;
                 // jitter against banding
                 tt += (frac(sin(dot(i.pos.xy + _PlumeJitter.zw, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * ds;
+                float across = length(d.yz) + EnvelopeSlope() * abs(d.x);      // how fast the ray and the envelope can close in on each other
                 [loop]
                 for (int k = 0; k < 384; k++)
                 {
                     if (tt >= t1 || T < 0.016) break;           // 4/255 of the light left: the rest cannot be seen
                     float3 p = o + d * tt;
+                    // Straight to the flame: most of the bounding cylinder of a wide one is empty. Walked in small steps the budget ran out half way, and the flame was snow
+                    float wide = Envelope(max(p.x, 0.0));
+                    if (_PlumeH.x <= 0.0)
+                    {
+                        float gap = length(p.yz) - wide;
+                        if (gap > 0.0) { tt += max(gap / across, 0.02 * De); continue; }
+                    }
                     float sg; float3 em;
                     FieldBent(p.x, p.y, p.z, sg, em);
                     float dsN = _PlumeG.w > 0.01 ? clamp(0.09 * (0.5 * De + 0.09 * max(p.x, 0.0)), 0.02 * De, 22.0) : ds;
+                    dsN = max(dsN, wide / 16.0);      // a jet swollen to a hundred metres needs no steps of half a metre
                     float3 dL = em * (T * dsN);
                     float a = T * (1.0 - exp(-sg * dsN));
                     float wgt = a + dot(dL, float3(0.33, 0.33, 0.33)) * _PlumeD.w;      // how much this sample shows: opacity plus light

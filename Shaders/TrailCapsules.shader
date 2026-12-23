@@ -1155,8 +1155,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                                 float d2 = dot(toLamp, toLamp), x2 = d2 / max(_TrLamp[li].w * _TrLamp[li].w, 1.0);
                                 lamps += _TrLampCol[li].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 0.01 * d2));
                             }
-                            lamps *= 0.35 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                    // the rim gets more of it than the core
-                            lamps /= 1.0 + max(lamps.r, max(lamps.g, lamps.b));                // a lamp can be 10 strong: the smoke next to it must not turn white
+                            lamps *= 0.6 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                     // the rim gets more of it than the core
+                            // a lamp can be 10 strong. Each colour fills up by itself, as on film: orange far from the flame, golden next to it (all three scaled
+                            // alike it was a dull brown at night); the limit of 2.6 before that keeps the strongest from turning white
+                            lamps *= 2.6 / (2.6 + max(lamps.r, max(lamps.g, lamps.b)));
+                            lamps = 1.5 * (1.0 - exp(-lamps));
                             lit += lamps;
                         }
                         float stepT = exp(-den * stretch);
@@ -1171,7 +1174,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         {
                             float hot = saturate(0.7 - 1.1 * heat - 1.7 * lobe) * saturate(-6.0 * heat);
                             h2 = smoothstep(0.0, 0.5, hot); sunless = 0.95;
-                            glow = lerp(float3(1.3, 0.16, 0.01), float3(3.6, 1.0, 0.12), hot * hot) * h2;
+                            glow = lerp(float3(1.3, 0.62, 0.04), float3(2.7, 1.05, 0.17), hot * hot) * h2;      // orange where it dies, yellow at the opening. With less green it is a neon red at night
                         }
                         // hot gas scatters little sunlight (it is a thin, glowing gas, not yet soot and droplets): the glow takes over, the colour stays orange
                         // SOOT absorbs: the dark smoke of a fuel-rich engine returns less of the light that reaches it (the glow of the hot gas is its own light)

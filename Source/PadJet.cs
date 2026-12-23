@@ -66,15 +66,19 @@ namespace RaymarchedPlumeTrails
         public static float GroundSpeed(float thrustKN, float radius) { return (float)Math.Sqrt(Math.Max(thrustKN, 0f) * 1000.0 * GroundKept / (HotDensity * Math.PI * radius * radius)); }      // of one jet and its part of the thrust
         public static float GroundDensity(float speed, bool solid) { float s = Math.Min(speed / 60f, 1f); return (solid ? 1f : 0.6f) * s * s; }      // hardly any from high up
 
-        // The jet of one way found by PadFlow, for its part of the thrust: along the ground, or as wide as the trench it runs in (then it is the smoke of an opening, with
+        // Whether a way between walls this far apart is a flame trench: the exhaust fills it within a few metres. (Asked only against the width of the jet, a small rocket over
+        // a wide trench ran out as if over an open field, without fire and light; from high up the open field itself became a trench: 15 m is half of PadFlow.Open.)
+        public static bool Trench(float halfWidth, float radius) { return halfWidth < Math.Min(15f, Math.Max(1.5f * radius, radius + 3f)); }
+
+        // The jet of one way found by PadFlow, for its share of the thrust: along the ground, or as wide as the trench it runs in (then it is the smoke of an opening, with
         // its fire). radius = GroundRadius, inTrenches = the part of the exhaust that runs in trenches. Returns whether it is a trench.
-        public static bool WayJet(float thrustKN, float inTrenches, float halfWidth, float radius, bool solid, out float jetRadius, out float speed, out float density, out float fire)
+        public static bool WayJet(float thrustKN, float share, float inTrenches, float halfWidth, float radius, bool solid, out float jetRadius, out float speed, out float density, out float fire)
         {
-            bool trench = halfWidth < 1.5f * radius;
-            jetRadius = trench ? Math.Max(Math.Min(0.9f * halfWidth, radius), 0.8f) : radius;
-            speed = trench ? ExitSpeed(thrustKN, 1, jetRadius) : GroundSpeed(thrustKN, jetRadius);
+            bool trench = Trench(halfWidth, radius);
+            jetRadius = trench ? Math.Max(Math.Min(0.9f * halfWidth, radius + 2f), 0.8f) : radius;
+            speed = trench ? ExitSpeed(thrustKN * share, 1, jetRadius) : GroundSpeed(thrustKN * share, jetRadius);
             density = trench ? Density(speed, inTrenches, solid) : GroundDensity(speed, solid);
-            fire = trench ? Fire(speed, inTrenches, solid) : 0f;
+            fire = trench ? Fire(speed, inTrenches, solid) * Math.Min(1f, 3f * share) : 0f;      // a tenth of the exhaust up the back of a trench is no second flame
             return trench;
         }
 

@@ -30,13 +30,13 @@ namespace RaymarchedPlumeTrails
             {
                 switch (kind)
                 {
-                    case PlumeKind.Solid: return new Color(1.00f, 0.60f, 0.26f);
-                    case PlumeKind.Kerolox: return new Color(1.00f, 0.56f, 0.22f);
+                    case PlumeKind.Solid: return new Color(1.00f, 0.70f, 0.34f);
+                    case PlumeKind.Kerolox: return new Color(1.00f, 0.66f, 0.30f);
                     case PlumeKind.Hydrolox: return new Color(0.62f, 0.72f, 1.00f);
-                    case PlumeKind.Methalox: return new Color(1.00f, 0.66f, 0.46f);
+                    case PlumeKind.Methalox: return new Color(1.00f, 0.70f, 0.48f);
                     case PlumeKind.Hypergolic: return new Color(1.00f, 0.72f, 0.52f);
                     case PlumeKind.Nuclear: return new Color(0.70f, 0.80f, 1.00f);
-                    default: return new Color(1f, 0.6f, 0.3f);
+                    default: return new Color(1f, 0.68f, 0.34f);
                 }
             }
         }

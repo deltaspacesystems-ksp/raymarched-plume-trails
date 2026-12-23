@@ -392,6 +392,7 @@ namespace RaymarchedPlumeTrails
         private readonly Dictionary<PadExits.Pad, int> padKeys = new Dictionary<PadExits.Pad, int>();      // the first chain key of the openings of a pad
         private float nextPadSearch;
 
+        private static readonly Color trenchFire = new Color(1f, 0.7f, 0.32f);      // the light of the fire in the openings
         // the exhaust that falls into the flame trench of a pad comes out of its openings (PadJet), the rest runs out over the ground
         private void EmitPad(List<EngineSample> samples)
         {
@@ -440,7 +441,7 @@ namespace RaymarchedPlumeTrails
                         CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
                     jetPts.Clear(); jetPts.Add(at);      // no root, only the link from the newest node to the opening
                     CapsuleTrail.Instance.TrySetHead(first + i, jetPts, pad.exitRadius, pad.exitRadius, density, Color.clear, pad.exitRadius, false);
-                    EngineLights.Report(-1000000 - first - i, frame, at, new Color(1f, 0.55f, 0.25f), PadJet.LampRange(pad.exitRadius), PadJet.LampPower * density);
+                    EngineLights.Report(-1000000 - first - i, frame, at, trenchFire, PadJet.LampRange(pad.exitRadius), PadJet.LampPower * density);
                 }
             }
             EmitGround(samples, inTrenches, air);
@@ -493,11 +494,11 @@ namespace RaymarchedPlumeTrails
             bool thick = under.solid > 0.5f * under.thrust;
             float nozzle = Mathf.Sqrt(under.area), radius = PadJet.GroundRadius(nozzle, distance), trenches = 0f;
             flow.Update(siteRay, (Vector3)(at - siteAt), along, up, distance, PadJet.JetRadius(nozzle, distance));
-            foreach (PadFlow.Way way in flow.Ways) if (way.halfWidth < 1.5f * radius) trenches += way.share;
+            foreach (PadFlow.Way way in flow.Ways) if (PadJet.Trench(way.halfWidth, radius)) trenches += way.share;
             foreach (PadFlow.Way way in flow.Ways)
             {
                 float width, speed, dense, fire, side, rise, pulse;
-                bool trench = PadJet.WayJet(left * way.share, trenches, way.halfWidth, radius, thick, out width, out speed, out dense, out fire);
+                bool trench = PadJet.WayJet(left, way.share, trenches, way.halfWidth, radius, thick, out width, out speed, out dense, out fire);
                 way.shown = PadJet.GroundEase(way.shown, dense, TimeWarp.fixedDeltaTime);
                 if (speed < PadJet.LeastSpeed || way.shown < PadJet.GroundTrace) continue;      // the chain times out
                 if (way.key < 0) way.key = nextTrailKey++;
@@ -514,7 +515,7 @@ namespace RaymarchedPlumeTrails
                 CapsuleTrail.Instance.Push(way.key, world, from, width, way.shown, false, width, motion, PlumeKind.Solid, CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
                 jetPts.Clear(); jetPts.Add(from);      // no root, only the link from the newest node
                 CapsuleTrail.Instance.TrySetHead(way.key, jetPts, width, width, way.shown, Color.clear, width, false);
-                if (trench) EngineLights.Report(-1000000 - way.key, world.bodyTransform, from, new Color(1f, 0.55f, 0.25f), PadJet.LampRange(width), PadJet.LampPower * way.shown);
+                if (trench) EngineLights.Report(-1000000 - way.key, world.bodyTransform, from, trenchFire, PadJet.LampRange(width), PadJet.LampPower * way.shown);
             }
         }
 
@@ -696,7 +697,7 @@ namespace RaymarchedPlumeTrails
             {
                 Vector3 hitL = centroid + offsetDir * Mathf.Max(surfDist - 1.5f, 1f);
                 float impactRange = Mathf.Clamp(Mathf.Max(lightRange * 0.85f, 16f * Mathf.Max(sizeFactor, 0.3f)), 45f, 360f);
-                Color hot = Color.Lerp(flameRgb, new Color(1f, 0.92f, 0.78f), 0.4f);
+                Color hot = Color.Lerp(flameRgb, new Color(1f, 0.92f, 0.78f), 0.2f);
                 EngineLights.Report(key + 100003, null, hitL, hot, impactRange, lightPower);
             }
         }
