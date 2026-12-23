@@ -11,7 +11,7 @@ namespace RaymarchedPlumeTrails
         public static Shader HeatHazeShader;
         public static Shader AltitudeMistShader;
         public static Shader PlumeCoreShader;
-        public static Shader CryoFrostShader, ColdVapourShader;
+        public static Shader CryoFrostShader, ColdVapourShader, IceFallShader;
         public static ComputeShader SmokeVolumeSplatCompute;
         public static RenderTexture NoiseTexture;
         // the noise volumes have mip levels and a read-back of one of them proved they are filled: only then may the shader read the coarser levels (see NoiseMips)
@@ -143,6 +143,7 @@ namespace RaymarchedPlumeTrails
             ShaderCache.HeatHazeShader = Load<Shader>(bundle, "HeatHaze", "no heat haze");
             ShaderCache.CryoFrostShader = Load<Shader>(bundle, "CryoFrost", "no rime on cold tanks");
             ShaderCache.ColdVapourShader = Load<Shader>(bundle, "ColdVapour", "no vapour round cold tanks");
+            ShaderCache.IceFallShader = Load<Shader>(bundle, "IceFall", "no ice falls off cold tanks");
             ShaderCache.SmokeVolumeSplatCompute = Load<ComputeShader>(bundle, SmokeVolumeSplatComputeAssetName, "no smoke at all (no noise)");
             if (ShaderCache.SmokeVolumeSplatCompute != null) BakeNoiseTexture(ShaderCache.SmokeVolumeSplatCompute);
 
@@ -191,8 +192,8 @@ namespace RaymarchedPlumeTrails
             if (bundle == null) return "FAILED: the bundle could not be loaded (half written?), the old shaders stay";
             try
             {
-                string[] names = { SmokeCompositeShaderAssetName, "PlumeCore", "TrailCapsules", "HeatHaze", "AltitudeMist", "CryoFrost", "ColdVapour" };
-                Shader[] old = { ShaderCache.SmokeCompositeShader, ShaderCache.PlumeCoreShader, CapsuleTrail.TrailShader, ShaderCache.HeatHazeShader, ShaderCache.AltitudeMistShader, ShaderCache.CryoFrostShader, ShaderCache.ColdVapourShader };
+                string[] names = { SmokeCompositeShaderAssetName, "PlumeCore", "TrailCapsules", "HeatHaze", "AltitudeMist", "CryoFrost", "ColdVapour", "IceFall" };
+                Shader[] old = { ShaderCache.SmokeCompositeShader, ShaderCache.PlumeCoreShader, CapsuleTrail.TrailShader, ShaderCache.HeatHazeShader, ShaderCache.AltitudeMistShader, ShaderCache.CryoFrostShader, ShaderCache.ColdVapourShader, ShaderCache.IceFallShader };
                 Shader[] fresh = new Shader[names.Length];
                 for (int i = 0; i < names.Length; i++)
                 {
@@ -219,6 +220,7 @@ namespace RaymarchedPlumeTrails
                 ShaderCache.AltitudeMistShader = fresh[4];
                 ShaderCache.CryoFrostShader = fresh[5];
                 ShaderCache.ColdVapourShader = fresh[6];
+                ShaderCache.IceFallShader = fresh[7];
 
                 RenderTexture oldNoise = ShaderCache.NoiseTexture, oldWorley = ShaderCache.WorleyTexture;
                 ShaderCache.SmokeVolumeSplatCompute = compute;

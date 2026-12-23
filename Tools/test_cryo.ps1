@@ -16,6 +16,7 @@ Check ((Run $bare 300 1 0).thick -eq 0) 'no rime without moist air'
 Check ($L::Moist(0, $true) -eq 0 -and $L::Moist(1, $false) -lt 0.2) 'dry air has little to give'
 $lit = Run $full 5 1 1 $true
 Check ([math]::Abs($lit.thick - $L::Shaken) -lt 0.03) "half of it falls off when the engines light ($($lit.thick))"
+$plates = 4 * $L::Plates($full.thick - $lit.thick); Check ($plates -gt 400 -and $plates -lt 2000) "a Starship drops $plates plates (IceFall holds 2000)"
 $maxq = Run $lit 60 0.6 1 $true 30
 Check ($maxq.thick -lt 0.2 -and $maxq.line -gt 0.6) "the wind tears the rest off ($($maxq.thick))"
 Check ((Run $full 60 1 0 $false 0 800).thick -lt 0.01) 'nothing is left after a reentry'
