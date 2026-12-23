@@ -44,6 +44,18 @@ namespace RaymarchedPlumeTrails
             return bi >= 0;
         }
 
+        // whether another vessel is in the way (the deck of a landing ship)
+        public static bool OnShip(Vessel own, Vector3 origin, Vector3 dir, float dist)
+        {
+            int n = Physics.RaycastNonAlloc(origin, dir, hits, dist, Mask(), QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < n; i++)
+            {
+                Part p = hits[i].collider.GetComponentInParent<Part>();
+                if (p != null && p.vessel != own) return true;
+            }
+            return false;
+        }
+
         public static float Along(Vector3 origin, Vector3 dir, float maxDist)
         {
             float d; Vector3 n;
