@@ -54,7 +54,7 @@ Check ($P::Fire(100, 1, $false) -lt $P::Fire(100, 1, $true) -and $P::Fire(100, 0
 $half = [math]::Tan([math]::PI / $P::Spokes)
 Check (0.2 * (1 - $P::GroundMixing) * 1.6 -gt $half) 'the jets along the ground widen as fast as they part'
 $last = 1.01
-foreach ($h in 0, 20, 60, 150, 250) { $r = $P::GroundRadius(1.2, $h); $d = $P::GroundDensity($P::GroundSpeed(2500, $r), $true); Check ($d -le $last) "less smoke along the ground from $h m ($d)"; $last = $d }
+foreach ($h in 0, 20, 60, 150, 250) { $r = $P::GroundRadius(1.2, $h); $d = $P::GroundDensity($P::GroundSpeed(2500 / $P::Spokes, $r), $true); Check ($d -le $last) "less smoke along the ground from $h m ($d)"; $last = $d }
 Check ($last -lt 0.05) "next to none from 250 m ($last)"
 Check ($P::GroundDensity($P::GroundSpeed(0, 1), $true) -eq 0) 'all in the trench, none on the ground'
 $shown = 0.0; $most = 0.0

@@ -1,0 +1,106 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace RaymarchedPlumeTrails
+{
+    // Draws the puffs of cold vapour that tanks give off (ModuleRPTCryo, law in CryoLaw): all of them in one mesh of squares, into the mod's smoke buffer.
+#if !EXPLOSIONS_ONLY
+    [KSPAddon(KSPAddon.Startup.Flight, false)]
+#endif
+    public class ColdVapour : MonoBehaviour
+    {
+        private const int Most = 192;                // PUFFS in ColdVapour.shader
+
+        private struct Puff { public CryoLaw.Vapour law; public CelestialBody body; public Vector3d at; public Vector3 jet, wind; public float born, dens, drop, seed; }      // at, jet, wind: in the frame of the body
+        private static readonly List<Puff> puffs = new List<Puff>();
+
+        private static Mesh squares;
+        private readonly Vector4[] place = new Vector4[Most], along = new Vector4[Most], seeds = new Vector4[Most];
+        private readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
+        private GameObject go; private MeshRenderer mr; private Material mat;
+
+        // drop = how far below it the ground is (m)
+        internal static void Emit(CelestialBody body, Vector3 from, Vector3 direction, CryoLaw.Vapour law, float density, float drop)
+        {
+            if (density < 0.02f || puffs.Count >= Most) return;
+            Quaternion toBody = Quaternion.Inverse(body.bodyTransform.rotation);
+            Vector3 up = (from - (Vector3)body.position).normalized;
+            Vector3 wind = Quaternion.AngleAxis(35f, up) * Vector3.Cross(up, body.bodyTransform.up).normalized * CryoLaw.Wind;
+            puffs.Add(new Puff
+            {
+                law = law, body = body, at = QuaternionD.Inverse(CapsuleTrail.Rot(body)) * ((Vector3d)from - body.position), jet = toBody * direction, wind = toBody * wind,
+                born = Time.time, dens = density, drop = Mathf.Max(drop, 0f), seed = Random.value * 8f
+            });
+        }
+
+        private void Start() { puffs.Clear(); }
+
+        private void OnDestroy()
+        {
+            puffs.Clear();
+            if (mr != null) SmokeRenderRegistry.Remove(mr);
+            if (go != null) Destroy(go);
+            if (mat != null) Destroy(mat);
+        }
+
+        private void LateUpdate()
+        {
+            float now = Time.time;
+            puffs.RemoveAll(p => p.body == null || now - p.born >= p.law.life);
+            bool on = puffs.Count > 0 && ModSettings.Enabled && ShaderCache.ColdVapourShader != null;
+            if (on && go == null) Create();
+            if (go == null) return;
+            if (go.activeSelf != on) { go.SetActive(on); SmokeRenderRegistry.SetActive(mr, on); }
+            if (!on) return;
+
+            Vector3 middle = Vector3.zero;
+            for (int i = 0; i < Most; i++)
+            {
+                if (i >= puffs.Count) { place[i] = along[i] = seeds[i] = Vector4.zero; continue; }
+                Puff p = puffs[i];
+                float age = now - p.born, radius = p.law.RadiusAt(age);
+                Vector3 up = ((Vector3)p.at).normalized, drift = p.jet * p.law.Way(age) + p.wind * age;
+                float sunk = Mathf.Min(p.law.fall * age, Mathf.Max(p.drop - 0.35f * radius, 0f));
+                Quaternion toWorld = p.body.bodyTransform.rotation;
+                Vector3 at = (Vector3)(p.body.position + CapsuleTrail.Rot(p.body) * p.at) + toWorld * (drift - up * sunk);      // doubles: a planet can be 6000 km wide
+                Vector3 run = p.jet * p.law.Jet.SpeedAt(age) + p.wind - up * (sunk < p.law.fall * age ? 0f : p.law.fall);
+                Vector3 half = toWorld * run.normalized * p.law.Stretch(age);
+                place[i] = new Vector4(at.x, at.y, at.z, radius);
+                along[i] = new Vector4(half.x, half.y, half.z, p.dens * p.law.DepthAt(age));
+                seeds[i] = new Vector4(p.seed, p.seed * 3.1f, 0.06f * age, age / p.law.life);
+                middle += at / puffs.Count;
+            }
+            go.transform.position = middle;      // the shader places the squares itself, this is for the order of drawing
+            Vector3 toSun = Shader.GetGlobalVector("_SmokeSunDir"), sky = (middle - (Vector3)puffs[0].body.position).normalized;
+            float day = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.06f, 0.1f, Vector3.Dot(sky, toSun)));
+            block.SetVectorArray("_PuffAt", place); block.SetVectorArray("_PuffAlong", along); block.SetVectorArray("_PuffSeed", seeds);
+            block.SetVector("_VapourSun", ScattererSun.TintAt(middle) * day);
+            block.SetVector("_VapourSky", new Color(0.20f, 0.25f, 0.32f) * day + new Color(0.012f, 0.014f, 0.02f));
+            mr.SetPropertyBlock(block);
+        }
+
+        private void Create()
+        {
+            if (squares == null)
+            {
+                Vector3[] corners = new Vector3[Most * 4]; int[] triangles = new int[Most * 6], order = { 0, 2, 1, 2, 3, 1 };
+                for (int i = 0; i < Most; i++)
+                {
+                    for (int c = 0; c < 4; c++) corners[4 * i + c] = new Vector3(c % 2 * 2 - 1, c / 2 * 2 - 1, i);
+                    for (int c = 0; c < 6; c++) triangles[6 * i + c] = 4 * i + order[c];
+                }
+                squares = new Mesh { name = "PlumeTrails.ColdVapour", vertices = corners, triangles = triangles, bounds = new Bounds(Vector3.zero, 2f * Vector3.one) };
+            }
+            go = new GameObject("PlumeTrails.ColdVapour");
+            go.SetActive(false);
+            go.AddComponent<MeshFilter>().sharedMesh = squares;
+            mr = go.AddComponent<MeshRenderer>();
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+            mat = new Material(ShaderCache.ColdVapourShader) { renderQueue = 3005 };
+            mr.sharedMaterial = mat;
+            mr.enabled = false;                  // drawn by HalfResSmokeRenderer, not by the camera
+            SmokeRenderRegistry.Register(mr, block);
+        }
+    }
+}

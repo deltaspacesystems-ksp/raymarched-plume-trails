@@ -268,6 +268,8 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailRootWidth = 0.6f;       // the width of the root at the nozzle, as a share of the nozzle radius (1 = the old, wider root that could swell out over the bell)
         public static bool NewTrailRoot = true;            // the new trail grows out of the flame (a tapering root from inside the flame) instead of starting as a round cap below it
         public static bool PadSmoke = true;                 // smoke (solid motors) or steam (liquid engines) out of the flame trench of a launch pad
+        public static bool CryoFrost = true;                // rime on the tanks of cold propellant that carry ModuleRPTCryo (CryoTank.cs)
+        public static bool CryoVapour = true;               // ... and the white vapour round them on the ground
         public static bool HideStockSmoke = true;           // with the new trail on: the engines' own smoke is not drawn (stock, SmokeScreen, Waterfall)
         public static bool WaterfallFireball = false;       // off: with the above on, the orange fireball effect of Waterfall boosters is not drawn either
         public static float NewTrailMaxRadius = 300f;       // the radius old smoke grows to over two minutes (m); the jet itself stops at CapsuleTrail.JetRadius

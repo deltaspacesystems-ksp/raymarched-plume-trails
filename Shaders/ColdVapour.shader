@@ -1,0 +1,110 @@
+// THE WHITE VAPOUR OF COLD PROPELLANT (ColdVapour.cs): single soft puffs, each a stretched ball with its own noise that travels and widens with it, five samples of
+// it per ray. Not the shader of the trail: thin mist never stops a ray, so marching it cost ten times as much as a launch (measured: 50-110 ms a frame).
+Shader "RaymarchedPlumeTrails/ColdVapour"
+{
+    SubShader
+    {
+        Tags { "Queue" = "Transparent+10" "RenderType" = "Transparent" "IgnoreProjector" = "True" }
+        Pass
+        {
+            // drawn into the mod's reduced-resolution smoke buffer: premultiplied colour, and (distance, weight) for the temporal upscaling
+            Blend 0 One OneMinusSrcAlpha
+            Blend 1 One One
+            ZWrite Off
+            ZTest Always
+            Cull Off
+
+            CGPROGRAM
+            #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #include "UnityCG.cginc"
+
+            #define PUFFS 192              // ColdVapour.Most
+            sampler3D _RaymarchedPlumeTrailsNoise;
+            float _NoiseTilePeriod;
+            sampler2D_float _CameraDepthTexture;
+            float4 _PlumeJitter;           // temporal upscaling: sub-pixel offset (xy) and dither seed (zw)
+            float4 _SmokeSunDir;           // towards the sun (world)
+            float4 _PuffAt[PUFFS];         // centre (world), radius
+            float4 _PuffAlong[PUFFS];      // half of the way it is stretched over (world), optical depth through its middle
+            float4 _PuffSeed[PUFFS];       // place in the noise (xyz), how far it is torn up 0..1
+            float4 _VapourSun, _VapourSky; // rgb: light of the sun, light of the sky
+
+            struct appdata { float3 vertex : POSITION; };          // corner of the square (-1..1), number of the puff
+            struct v2f { float4 pos : SV_POSITION; float3 wpos : TEXCOORD0; float4 scr : TEXCOORD1; nointerpolation float id : TEXCOORD2; };
+
+            v2f vert (appdata v)
+            {
+                v2f o;
+                int id = (int)(v.vertex.z + 0.5);
+                float3 c = _PuffAt[id].xyz, along = _PuffAlong[id].xyz;
+                // a square across the line of sight: along the puff as seen from here, and across it
+                float3 look = c - _WorldSpaceCameraPos; float dist = max(length(look), 1e-3); look /= dist;
+                float3 side = along - look * dot(along, look); float seen = length(side);
+                float3 right = seen > 1e-3 ? side / seen : normalize(cross(look, abs(look.y) > 0.9 ? float3(1, 0, 0) : float3(0, 1, 0)));
+                float3 upward = cross(look, right);
+                // seen from near, a ball covers more than its own width; from inside, the whole view
+                float r = _PuffAt[id].w, reach = r + length(along);
+                float grow = dist > 1.05 * reach ? dist / sqrt(dist * dist - reach * reach) : 4.0;
+                float3 at = dist > 1.05 * reach ? c : _WorldSpaceCameraPos + look * max(r, 2.0 * _ProjectionParams.y);
+                float2 size = dist > 1.05 * reach ? float2(r + seen, r) * grow : float2(4.0, 4.0) * max(r, 2.0 * _ProjectionParams.y);
+                o.wpos = at + right * (v.vertex.x * size.x) + upward * (v.vertex.y * size.y);
+                o.pos = mul(UNITY_MATRIX_VP, float4(o.wpos, 1.0));
+                o.scr = ComputeScreenPos(o.pos);
+                o.id = id;
+                return o;
+            }
+
+            float Nz(float3 p) { return tex3Dlod(_RaymarchedPlumeTrailsNoise, float4(p / _NoiseTilePeriod, 0.0)).r; }
+
+            struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };
+
+            FragOut frag (v2f i)
+            {
+                FragOut fo;
+                int id = (int)(i.id + 0.5);
+                float r = _PuffAt[id].w, len = length(_PuffAlong[id].xyz);
+                float3 axis = len > 1e-3 ? _PuffAlong[id].xyz / len : float3(0, 1, 0);
+                float squeeze = r / (r + len) - 1.0;
+                float3 O = _WorldSpaceCameraPos;
+                float3 D = normalize(i.wpos + ddx(i.wpos) * _PlumeJitter.x + ddy(i.wpos) * _PlumeJitter.y - O);
+                // in the frame of the puff it is a ball of radius 1
+                float3 o = O - _PuffAt[id].xyz, d = D;
+                o = (o + axis * (dot(o, axis) * squeeze)) / r; d = (d + axis * (dot(d, axis) * squeeze)) / r;
+                float dd = dot(d, d), near = -dot(o, d) / dd, miss = 1.0 - dot(o + d * near, o + d * near);
+                clip(miss);
+                float halfWay = sqrt(max(miss, 0.0) / dd), t0 = max(near - halfWay, 0.0), t1 = near + halfWay;
+                float raw = SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, i.scr.xy / i.scr.w);
+                if (raw > 0.00001) t1 = min(t1, LinearEyeDepth(raw) / max(dot(D, -UNITY_MATRIX_V[2].xyz), 1e-4));
+                clip(t1 - t0);
+
+                const int N = 5;
+                float jit = frac(sin(dot(i.pos.xy + _PlumeJitter.zw + id * 7.3, float2(12.9898, 78.233))) * 43758.5453);
+                float ds = (t1 - t0) / N, depth = 0.0, sunny = 0.0;
+                float3 sun = _SmokeSunDir.xyz;
+                [unroll]
+                for (int k = 0; k < N; k++)
+                {
+                    float3 q = o + d * (t0 + ds * (k + jit));
+                    float ball = saturate(1.0 - dot(q, q)); ball *= ball;
+                    float n = 0.6 * Nz(q * 1.5 + _PuffSeed[id].xyz) + 0.4 * Nz(q * 4.3 + _PuffSeed[id].yzx);
+                    // the noise eats the thin outside first, and more of it the older the puff is
+                    float body = ball * saturate((ball + 4.0 * (n - 0.5) + 0.2 - 0.6 * _PuffSeed[id].w) * 1.8);
+                    depth += body; sunny += body * (0.72 + 0.28 * dot(q, sun));
+                }
+                clip(depth - 1e-4);
+                sunny /= depth;
+                // 1.07: the way through the middle of the profile (1 - q^2)^2, in radii
+                float alpha = 1.0 - exp(-_PuffAlong[id].w * depth * ds / (1.07 * r));
+                float mu = saturate(dot(D, sun));
+                float3 light = _VapourSun.rgb * (sunny * (0.8 + 0.9 * mu * mu * mu * mu)) + _VapourSky.rgb;
+                fo.col = fixed4(float3(0.93, 0.96, 1.0) * light * alpha, alpha);
+                fo.aux = float4((near > 0.0 ? near : t0) * alpha, alpha, 0.0, 0.0);
+                return fo;
+            }
+            ENDCG
+        }
+    }
+    FallBack Off
+}

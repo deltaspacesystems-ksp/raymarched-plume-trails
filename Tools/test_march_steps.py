@@ -6,7 +6,7 @@ read from Shaders/TrailCapsules.shader. Every ray through the inner part of the 
 stand for must be close to the real chord: otherwise the thin trail turns into a grid of dots.
 Run: python -I Tools/test_march_steps.py
 """
-import math, os, re, sys
+import math, os, random, re, sys
 
 shader = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Shaders", "TrailCapsules.shader"), encoding="utf-8").read()
 frag = shader[shader.index("float stepRadius ="):]
@@ -85,5 +85,43 @@ for radius in (1.0, 2.0, 5.0, 12.0):
             ok = miss < 0.01 and err < 0.35
             failed += not ok
             print("%s r=%5.1f m  ray ends at %6.0f m  steps %3d :  rays that miss the smoke %5.1f %%   mean error of the length %6.1f %%" % ("ok  " if ok else "FAIL", radius, tmax, max_steps, 100 * miss, 100 * err))
+# THE EMPTY SKIN of a capsule (EmptySkin): the view ray jumps over it, so the density there has to be 0 for (nearly) every value of the noise.
+# The noise: its measured quantiles (the round lobes, finest mip); the density: the lines of Density().
+skin_expr = re.search(r"return saturate\(float2\((0\.06.*?)\)\);", shader).group(1)
+thin_expr, wide_expr = skin_expr.split(", ")
+for line in ("(bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof) - 0.06", "lerp(0.3, 1.0, smoothstep(0.0, 11.0, radius))", "float hd = n * ero + (1.0 - ero);", "float eroded = hd - (1.0 - shape);"):
+    assert line in shader, "Density() has changed, check EmptySkin(): " + line
+QUANTILES = ((0.0, 0.0), (0.5, 0.429), (0.9, 0.602), (0.99, 0.742), (0.999, 0.831), (0.9999, 0.897), (1.0, 1.0))
+
+
+def noise(rng):
+    u = rng.random()
+    for (u0, v0), (u1, v1) in zip(QUANTILES, QUANTILES[1:]):
+        if u <= u1:
+            return v0 + (v1 - v0) * (u - u0) / (u1 - u0)
+
+
+def smooth(x):
+    x = clamp(x, 0.0, 1.0)
+    return x * x * (3 - 2 * x)
+
+
+rng, worst = random.Random(1), 0.0
+for erosion in (0.5, 0.8, 1.0):
+    for billow, detail in ((0.0, 0.0), (0.0, 0.35), (0.5, 0.35), (0.0, 1.0)):
+        thin, wide = (clamp(eval(e.replace("_TrLook.y", str(erosion)).replace("_TrLook3.y", str(billow)).replace("_TrLook5.y", str(detail))), 0.0, 1.0) for e in (thin_expr, wide_expr))
+        for radius in (1.0, 5.0, 11.0, 18.0, 60.0):
+            prof = thin + (wide - thin) * min(radius / 11.0, 1.0)
+            if prof <= 0.0:
+                continue
+            young, ero, seen = smooth(radius / 18.0), erosion * (0.3 + 0.7 * smooth(radius / 11.0)), 0
+            for i in range(8000):
+                shape = clamp(prof + (noise(rng) - 0.5) * billow * young + (noise(rng) - 0.5) * detail * young * (1 - 0.6 * prof) - 0.06, 0.0, 1.0)
+                seen += shape > ero * (1 - noise(rng))
+            worst = max(worst, seen / 8000)
+            if seen / 8000 > 0.01:
+                failed += 1
+                print("FAIL erosion %.2f billow %.2f detail %.2f r=%.0f m: smoke at %.2f %% of the points on the edge of the empty skin (%.3f)" % (erosion, billow, detail, radius, 100 * seen / 8000, prof))
+print("empty skin: at its inner edge there is smoke at %.2f %% of the points at most" % (100 * worst))
 print("PASS" if not failed else "FAILED: %d cases" % failed)
 sys.exit(1 if failed else 0)

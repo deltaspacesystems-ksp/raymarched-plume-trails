@@ -51,8 +51,8 @@ namespace RaymarchedPlumeTrails
         public const float LampPower = 3f;
         public static float LampRange(float exitRadius) { return 12f * exitRadius; }
 
-        // THE GROUND: the exhaust that misses the trench (all of it, where there is none) hits the ground and runs out along it to all sides. Drawn as jets side by side
-        // that widen as fast as they part (GroundMixing), so they are one low cloud and not a star of stripes.
+        // THE GROUND: the exhaust that misses the trench (all of it, where there is none) hits the ground and runs out along it, where the shape of the site lets it
+        // (PadFlow). On flat ground these are jets side by side that widen as fast as they part (GroundMixing), so they are one low cloud and not a star of stripes.
         public const int Spokes = 6;
         public const float GroundInterval = 0.8f;    // seconds between two nodes of one jet: they are wide and overlap, more of them only cost time
         public const float GroundKept = 0.5f;        // the share of the momentum left after the turn on flat ground. Set by eye
@@ -63,8 +63,20 @@ namespace RaymarchedPlumeTrails
         public const float GroundTrace = 0.02f;
         public static float GroundLift(bool solid) { return 0.4f * Lift(solid); }                           // it spreads low before it rises
         public static float GroundRadius(float nozzleRadius, float height) { return 0.8f * JetRadius(nozzleRadius, height); }
-        public static float GroundSpeed(float thrustKN, float radius) { return (float)Math.Sqrt(Math.Max(thrustKN, 0f) * 1000.0 * GroundKept / (Spokes * HotDensity * Math.PI * radius * radius)); }
+        public static float GroundSpeed(float thrustKN, float radius) { return (float)Math.Sqrt(Math.Max(thrustKN, 0f) * 1000.0 * GroundKept / (HotDensity * Math.PI * radius * radius)); }      // of one jet and its part of the thrust
         public static float GroundDensity(float speed, bool solid) { float s = Math.Min(speed / 60f, 1f); return (solid ? 1f : 0.6f) * s * s; }      // hardly any from high up
+
+        // The jet of one way found by PadFlow, for its part of the thrust: along the ground, or as wide as the trench it runs in (then it is the smoke of an opening, with
+        // its fire). radius = GroundRadius, inTrenches = the part of the exhaust that runs in trenches. Returns whether it is a trench.
+        public static bool WayJet(float thrustKN, float inTrenches, float halfWidth, float radius, bool solid, out float jetRadius, out float speed, out float density, out float fire)
+        {
+            bool trench = halfWidth < 1.5f * radius;
+            jetRadius = trench ? Math.Max(Math.Min(0.9f * halfWidth, radius), 0.8f) : radius;
+            speed = trench ? ExitSpeed(thrustKN, 1, jetRadius) : GroundSpeed(thrustKN, jetRadius);
+            density = trench ? Density(speed, inTrenches, solid) : GroundDensity(speed, solid);
+            fire = trench ? Fire(speed, inTrenches, solid) : 0f;
+            return trench;
+        }
 
         // how far the point x, z misses a hole of halfX by halfZ: 0 along the middle line of a long hole, the distance from the centre of a square one
         public static float Miss(float x, float z, float halfX, float halfZ)

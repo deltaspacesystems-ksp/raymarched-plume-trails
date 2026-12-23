@@ -49,6 +49,7 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 | `TrailSpread<Kind>` | how wide it grows, relative to a solid motor |
 | `TrailLife<Kind>` | how long it stays, relative to a solid motor |
 | `PadSmoke` | smoke and steam out of the flame trench of a launch pad, or over the ground where it has none; `False` leaves the pad its own smoke |
+| `CryoFrost`, `CryoVapour` | rime on the tanks that carry `ModuleRPTCryo`, and the white vapour round them on the ground |
 | `EveCloudOcclusion` | EVE's raymarched clouds cover the smoke that is behind them (0 = the smoke is always laid over the clouds) |
 | `WaterfallHandoffWidth` | with Waterfall, the smoke leaves at least this share of the flame's width wide (0 = the nozzle's size) |
 | `TrailSoot<Kind>` | how dark it is where it leaves the engine (0 white .. 1 black) |
@@ -59,8 +60,34 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 ### Launch pads
 
 The trench is read from the pad itself: the emitters of the stock pads, or the module `PadSmoke` of a Kerbal Konstructs static (`smokeReceiverName` = the hole in
-the deck, `smokeEmittersNames` = the emitters, one direction for every opening). A Kerbal Konstructs pad without `PadSmoke` counts as flat ground.
+the deck, `smokeEmittersNames` = the emitters, one direction for every opening).
+
+Any other pad needs no setup: the smoke finds its own way along the **colliders** of the site. It runs through trenches and under decks, turns at walls, climbs up
+at a blind end or a flame wall, and spreads evenly where nothing is in its way. So give a trench hollow colliders, not one box over the whole pad; posts and railings
+do not matter. Tested on the sites of Pathfinder Ground Systems.
 `KSP.log` names what was found (search for `[PlumeTrails] flame trench`).
+
+## `ModuleRPTCryo`: rime and cold vapour on a tank
+
+`Patches/cryo.cfg` gives this module to the tanks of the Starship Expansion Project. Any other tank can have it:
+
+```
+@PART[myTank]:NEEDS[RaymarchedPlumeTrails]
+{
+    MODULE
+    {
+        name = ModuleRPTCryo
+        tanks = LqdOxygen 0 0.6; LqdHydrogen 0.6 1   // resource, bottom, top; up to 4 tanks. 0 = attach node "bottom", 1 = attach node "top"
+        vents = VentTransform                        // optional: transforms the vapour leaves by (forward = outwards); without it one at the top of every tank
+        bare = heatshield|tiles                      // optional: regular expression, meshes that get no rime
+        radius = 0                                   // optional: of the tank (m); 0 = measured
+    }
+}
+```
+
+The rime reaches as high as each resource stands in its tank, grows on the ground in moist air, half of it falls off when the engines light, and the rest goes in
+flight. The vapour shows while the rocket stands on the ground with its engines off; once the tanks are more than half full a cloud also pools under the engines.
+KerbalFrost draws its own ice on every cold tank: list your parts in its `excludedParts`, as `cryo.cfg` does.
 
 ## `RPT_ENGINE`: one engine, or a kind of engines
 
