@@ -16,7 +16,8 @@ namespace RaymarchedPlumeTrails
             public Vector3 centre;                       // on the deck, between the openings
             public float halfX, halfZ;                   // m: half of the hole in the deck, along the axes of the frame; the same number twice = a round hole
             public readonly List<Transform> smoke = new List<Transform>();      // the pad's own emitters
-            public readonly List<Vector3> at = new List<Vector3>(), direction = new List<Vector3>();
+            public readonly List<Vector3> at = new List<Vector3>(), direction = new List<Vector3>(), turned = new List<Vector3>();
+            public readonly List<float> turnAt = new List<float>();             // after so many metres it runs on in the direction 'turned'; 0 = straight on
             public float exitRadius;
             public bool Usable { get { return frame != null && frame.gameObject.activeInHierarchy; } }
             public float Opening { get { return Mathf.Min(halfX, halfZ); } }
@@ -74,7 +75,7 @@ namespace RaymarchedPlumeTrails
                 Vector3 level = exit.position - up * Vector3.Dot(exit.position - centre, up);      // the opening, at the height of the deck
                 float ground = SurfaceProbe.Along(level + outward * 4f + up, -up, 30f) - 1f;
                 if (ground < 0.5f) continue;
-                pad.at.Add(level); pad.direction.Add(fx.transform.InverseTransformDirection(outward)); below.Add(ground);
+                pad.at.Add(level); pad.direction.Add(fx.transform.InverseTransformDirection(outward)); pad.turned.Add(Vector3.zero); pad.turnAt.Add(0f); below.Add(ground);
                 height += ground; reach += Vector3.Distance(level, centre);
             }
             int n = pad.at.Count;
@@ -128,6 +129,9 @@ namespace RaymarchedPlumeTrails
             pad.centre = new Vector3(0.5f * (low.x + high.x), high.y, 0.5f * (low.z + high.z));
             pad.halfX = 0.5f * scale * (high.x - low.x); pad.halfZ = 0.5f * scale * (high.z - low.z);
             pad.exitRadius = Mathf.Clamp(0.65f * pad.Opening, 0.8f, 6f);
+            // something solid high above that collider (LC-39A: an invisible cover level with the deck): it lies on the floor of an open trench
+            Vector3 middle = frame.TransformPoint(pad.centre);
+            bool open = SurfaceProbe.Along(middle + up * 15f, -up, 13f) >= 0f;
             foreach (List<Transform> emitters in openings)
             {
                 Vector3 at = Vector3.zero, forward = Vector3.zero; float far = float.MinValue;
@@ -138,6 +142,11 @@ namespace RaymarchedPlumeTrails
                 int step = 0;
                 while (step <= 30 && SurfaceProbe.Along(at + outward * step + up * 15f, -up, 14.5f) >= 0f) step++;
                 if (step <= 30) at += outward * step; else outward = forward.normalized;      // a trench with a blind end: up through its grating, as its author aimed it
+                Vector3 run = Vector3.ProjectOnPlane(outward, up).normalized, end = outward;
+                float seen = open ? Vector3.Dot(at - middle, run) - 0.5f * pad.Opening : 0f;      // in an open trench the smoke is seen from under the rocket on, and turns at the end of it
+                if (seen < pad.Opening) seen = 0f;
+                else { at -= run * seen; outward = run; }
+                pad.turnAt.Add(seen); pad.turned.Add(frame.InverseTransformDirection(end));
                 pad.at.Add(frame.InverseTransformPoint(at)); pad.direction.Add(frame.InverseTransformDirection(outward));
             }
             Report(pad, frame.name);

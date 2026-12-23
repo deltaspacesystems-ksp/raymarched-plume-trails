@@ -60,7 +60,8 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 ### Launch pads
 
 The trench is read from the pad itself: the emitters of the stock pads, or the module `PadSmoke` of a Kerbal Konstructs static (`smokeReceiverName` = the hole in
-the deck, `smokeEmittersNames` = the emitters, one direction for every opening).
+the deck, `smokeEmittersNames` = the emitters, one direction for every opening). A receiver that lies on the floor of a trench open to the sky, with a collider over it level
+with the deck, gets smoke along the whole trench (LC-39A of Katniss's Cape Canaveral).
 
 Any other pad needs no setup: the smoke finds its own way along the **colliders** of the site. It runs through trenches and under decks, turns at walls, climbs up
 at a blind end or a flame wall, and spreads evenly where nothing is in its way. So give a trench hollow colliders, not one box over the whole pad; posts and railings
