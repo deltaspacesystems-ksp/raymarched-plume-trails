@@ -18,20 +18,20 @@ namespace RaymarchedPlumeTrails
             Debug.Log("[PlumeTrails] Avalanche Plumes effects found: motors with a SolidSmoke effect leave the solid-motor trail; their particle smoke is hidden while the trail is on, the Waterfall flames stay");
         }
 
-        // KerbalFX ImpactPuffs draws the dust under engines too (GroundDust)
-        private static int puffs = -1;
-        public static bool ImpactPuffsPresent
+        // KerbalFX (ImpactPuffs, RoverDust) draws the dust under engines, touchdowns and wheels too (GroundDust)
+        private static int kerbalFx = -1;
+        public static bool KerbalFxPresent
         {
             get
             {
-                if (puffs < 0)
+                if (kerbalFx < 0)
                 {
-                    puffs = 0;
+                    kerbalFx = 0;
                     foreach (AssemblyLoader.LoadedAssembly la in AssemblyLoader.loadedAssemblies)
-                        if (la != null && la.name != null && la.name.StartsWith("KerbalFX.ImpactPuffs", System.StringComparison.OrdinalIgnoreCase)) { puffs = 1; break; }
-                    if (puffs == 1) Debug.Log("[PlumeTrails] KerbalFX ImpactPuffs is installed: its engine dust is not drawn while \"Dust under landing engines\" is on");
+                        if (la != null && la.name != null && la.name.StartsWith("KerbalFX.", System.StringComparison.OrdinalIgnoreCase)) { kerbalFx = 1; break; }
+                    if (kerbalFx == 1) Debug.Log("[PlumeTrails] KerbalFX is installed: its dust under engines, touchdowns and wheels is not drawn while \"Dust and spray\" is on");
                 }
-                return puffs == 1;
+                return kerbalFx == 1;
             }
         }
 
