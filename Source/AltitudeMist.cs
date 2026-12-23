@@ -22,6 +22,7 @@ namespace RaymarchedPlumeTrails
             public Part part; public ModuleEngines engine; public EnginePlumeProfile prof; public PartModule fx; public Transform t;
             public float read, readThrottle, level, de, pr, theta, thrust, flameLength, flameWidth;
             public Color flame;
+            public Mist mist;      // the one it was last drawn in
         }
 
         private class Mist
@@ -33,8 +34,7 @@ namespace RaymarchedPlumeTrails
             public float seen, seed, flameEnd, flameRadius, strength, wall, ice, throttle; public Vector3 bend;
         }
 
-        private readonly Dictionary<long, Mist> mists = new Dictionary<long, Mist>();
-        private readonly List<long> stale = new List<long>();
+        private readonly List<Mist> mists = new List<Mist>();
         private static readonly HashSet<string> logged = new HashSet<string>();
         private readonly Dictionary<long, Nozzle> nozzles = new Dictionary<long, Nozzle>();
         private readonly List<long> burning = new List<long>();            // the nozzles of the vessel being drawn
@@ -145,7 +145,7 @@ namespace RaymarchedPlumeTrails
 
         private void OnDestroy()
         {
-            foreach (Mist m in mists.Values) Kill(m);
+            foreach (Mist m in mists) Kill(m);
             mists.Clear();
         }
 
@@ -165,7 +165,7 @@ namespace RaymarchedPlumeTrails
             {
                 failed = true;
                 Debug.LogError("[PlumeTrails] the engine mist stopped after an error and stays off until the next flight: " + e);
-                foreach (Mist m in mists.Values) Show(m, false);
+                foreach (Mist m in mists) Show(m, false);
             }
         }
 
@@ -186,10 +186,12 @@ namespace RaymarchedPlumeTrails
                     DrawVessel(v, now);
                 }
             }
-            stale.Clear();
-            foreach (KeyValuePair<long, Mist> kv in mists)
-                if (kv.Value.seen < now) { Show(kv.Value, false); if (now - kv.Value.seen > 4f) stale.Add(kv.Key); }
-            for (int i = 0; i < stale.Count; i++) { Kill(mists[stale[i]]); mists.Remove(stale[i]); }
+            for (int i = mists.Count - 1; i >= 0; i--)
+            {
+                if (mists[i].seen >= now) continue;
+                Show(mists[i], false);
+                if (now - mists[i].seen > 4f) { Kill(mists[i]); mists.RemoveAt(i); }
+            }
         }
 
         private void Collect(Vessel v, Part part, ModuleEngines engine, EnginePlumeProfile prof, PartModule fx, float now)
@@ -319,14 +321,19 @@ namespace RaymarchedPlumeTrails
             strength *= Height(v.altitude, SmokeTuning.AltitudeMistFrom * 1000.0, SmokeTuning.AltitudeMistCeiling * 1000.0) * density * Mathf.Sqrt(members) * SmokeTuning.AltitudeMistAmount * throttle;
             if (strength < 0.01f) return;
 
-            long key = burning[first];
-            Mist m;
-            if (!mists.TryGetValue(key, out m) || m.go == null)
+            // the mist follows its nozzles: when some of them go out or separate, what is left goes on from how it looked
+            Mist m = null;
+            for (int i = first; i < count && m == null; i++)
+                if (label[i] == first && nozzles[burning[i]].mist != null && nozzles[burning[i]].mist.go != null) m = nozzles[burning[i]].mist;
+            if (m == null || m.seen >= now)      // none yet, or another part of the group has it already
             {
+                Mist old = m;
                 m = Create();
-                m.flameEnd = x0; m.flameRadius = r0; m.wall = wall; m.ice = ice;
-                mists[key] = m;
+                if (old == null) { m.flameEnd = x0; m.flameRadius = r0; m.wall = wall; m.ice = ice; }
+                else { m.flameEnd = old.flameEnd; m.flameRadius = old.flameRadius; m.wall = old.wall; m.ice = old.ice; m.strength = old.strength; m.throttle = old.throttle; m.bend = old.bend; m.seed = old.seed; }
+                mists.Add(m);
             }
+            for (int i = first; i < count; i++) if (label[i] == first) nozzles[burning[i]].mist = m;
             // the flame flickers and its measure jumps with it: eased, but hardly while the throttle moves
             bool throttling = Mathf.Abs(throttle - m.throttle) > 0.03f;
             m.throttle = Mathf.Lerp(m.throttle, throttle, 1f - Mathf.Exp(-Time.deltaTime / 0.4f));

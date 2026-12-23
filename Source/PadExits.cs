@@ -32,22 +32,23 @@ namespace RaymarchedPlumeTrails
 
         public static readonly List<Pad> Pads = new List<Pad>();
         private static readonly FieldInfo systems = typeof(LaunchPadFX).GetField("ps", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-        private static float nextSearch;
+        private const float Reach = 250f;                // m
+        public static bool Near(Vessel vessel) { return vessel.radarAltitude < Reach; }
 
-        // looks through the whole scene, so only while a vessel stands on a launch site, and rarely
-        public static void Search(Vessel vessel)
+        // the pads near 'at': the game finds a LaunchPadFX by a ray on these two layers (ModuleSurfaceFX), so it always stands on a collider there
+        public static void Search(Vector3 at)
         {
-            if (Time.time < nextSearch || systems == null) return;
-            if (vessel.situation != Vessel.Situations.PRELAUNCH && string.IsNullOrEmpty(vessel.landedAt)) return;
+            if (systems == null) return;
             Pads.RemoveAll(p => p.frame == null);
-            foreach (LaunchPadFX fx in Object.FindObjectsOfType<LaunchPadFX>())
+            foreach (Collider c in Physics.OverlapSphere(at, Reach, 1 << 15 | 1 << 30, QueryTriggerInteraction.Collide))
             {
+                LaunchPadFX fx = c.GetComponent<LaunchPadFX>();
+                if (fx == null) continue;
                 Transform konstruct = Konstruct(fx.transform), frame = konstruct ?? fx.transform;
                 if (Pads.Exists(p => p.frame == frame)) continue;      // read again it would be another pad, and its smoke would break off
                 Pad pad = konstruct != null ? ReadKonstructs(konstruct) : Read(fx, systems.GetValue(fx) as ParticleSystem[]);
                 if (pad != null) Pads.Add(pad);
             }
-            nextSearch = Time.time + (Pads.Count > 0 ? 30f : 3f);
         }
 
         private static Pad Read(LaunchPadFX fx, ParticleSystem[] smoke)
