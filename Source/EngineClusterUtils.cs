@@ -182,6 +182,14 @@ namespace RaymarchedPlumeTrails
             }
         }
 
+        // an engine of the rocket runs (the vents and thrusters some mods build as an engine of a few kN do not count)
+        public static bool Firing(Vessel vessel)
+        {
+            VesselEngines c = EnginesOf(vessel);
+            for (int i = 0; i < c.engines.Count; i++) if (c.engines[i].finalThrust > 5f) return true;
+            return false;
+        }
+
         public static bool HasEngine(Vessel vessel)
         {
             return EnginesOf(vessel).engines.Count > 0;

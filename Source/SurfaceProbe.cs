@@ -24,7 +24,13 @@ namespace RaymarchedPlumeTrails
 
         public static bool Along(Vector3 origin, Vector3 dir, float maxDist, out float dist, out Vector3 normal)
         {
-            dist = -1f; normal = Vector3.up;
+            Collider surface;
+            return Along(origin, dir, maxDist, out dist, out normal, out surface);
+        }
+
+        public static bool Along(Vector3 origin, Vector3 dir, float maxDist, out float dist, out Vector3 normal, out Collider surface)
+        {
+            dist = -1f; normal = Vector3.up; surface = null;
             int n = Physics.RaycastNonAlloc(origin, dir, hits, maxDist, Mask(), QueryTriggerInteraction.Ignore);
             int bi = -1;
             for (int i = 0; i < n; i++)
@@ -34,7 +40,7 @@ namespace RaymarchedPlumeTrails
                 float d = hits[i].distance;
                 if (d > 0f && (bi < 0 || d < dist)) { dist = d; bi = i; }
             }
-            if (bi >= 0) normal = hits[bi].normal;
+            if (bi >= 0) { normal = hits[bi].normal; surface = hits[bi].collider; }
             return bi >= 0;
         }
 

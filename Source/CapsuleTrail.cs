@@ -20,14 +20,14 @@ namespace RaymarchedPlumeTrails
         // cone (at 1.3 the edge of the capsule was the edge of the smoke: straight, "cut" sides)
         public const float Inflate = 1.6f;           // 64 blocks x 8 chunks x 8 segments (the shader keeps a 64 bit mask of blocks)
         internal enum TrailPhase { Independent, Nozzle, Group }
-        private struct Node { public Vector3d rel; public float r0; public float t; public float dens; public int chain; public Vector3d jetDir; public TrailJet jet; public float jetPush; public PlumeKind kind; public TrailPhase phase; public float expansionScale; public float window; public float enclose; public float life, lift, every, evaporation, fire; public int order; public Vector3 wind; public float shear; public float stay; }
+        private struct Node { public Vector3d rel; public float r0; public float t; public float dens; public int chain; public Vector3d jetDir; public TrailJet jet; public float jetPush; public PlumeKind kind; public TrailPhase phase; public float expansionScale; public float window; public float enclose; public float life, lift, every, evaporation, fire; public Vector3d turned; public float turnAt; public int order; public Vector3 wind; public float shear; public float stay; }
 
         // how the smoke leaves its nozzle: the direction (world) and the jet that carries it on (see TrailJet); push scales the jet (0 = the smoke stays where it is born)
         // window (s): a strand of one nozzle in a group is drawn up to this age, the common column of a group from this age on (0 for a lone nozzle);
         // enclose (m, column only): never thinner than this, so the column takes in all its strands where it takes over
         // life (s), lift (m/s, on top of the heat lift), every (s between two nodes): 0 = as the trail of an engine; the smoke of a flame trench has its own,
-        // and evaporation (s) and fire (0..1) are for it alone (PadJet)
-        internal struct TrailMotion { public Vector3 direction; public TrailJet jet; public float push, window, enclose, life, lift, every, evaporation, fire; }
+        // and evaporation (s) and fire (0..1) are for it alone (PadJet), and so is the turn: after turnAt metres of way it goes on in the direction 'turned' (0 = never)
+        internal struct TrailMotion { public Vector3 direction, turned; public TrailJet jet; public float push, window, enclose, life, lift, every, evaporation, fire, turnAt; }
 
         private static CapsuleTrail instance;
 
@@ -160,7 +160,7 @@ namespace RaymarchedPlumeTrails
 
         internal void LightColours(out Color sunRaw, out Color sky, out Color ground) { sunRaw = lookSunRaw; sky = lookSky; ground = lookGnd; }
 
-        private static QuaternionD Rot(CelestialBody b) { return (QuaternionD)b.bodyTransform.rotation; }
+        internal static QuaternionD Rot(CelestialBody b) { return (QuaternionD)b.bodyTransform.rotation; }
 
         // the track of one emitter: a new node (when it has moved enough), at the world position of its nozzle
         // 1 = full smoke, 0 = none: the thinning of the trail with altitude (the air is where smoke persists; high up the exhaust is a plume, not a trail)
@@ -237,6 +237,8 @@ namespace RaymarchedPlumeTrails
                 every = motion.every,
                 evaporation = motion.evaporation,
                 fire = motion.fire,
+                turnAt = motion.turnAt,
+                turned = motion.turnAt > 0f ? toBody * (Vector3d)motion.turned.normalized : Vector3d.zero,
                 kind = kind,
                 phase = phase,
                 expansionScale = expansionScale * spread
@@ -545,7 +547,11 @@ namespace RaymarchedPlumeTrails
         private static Vector3 Drift(Node n, float age)
         {
             Vector3 d = WindOffset(n, age);
-            if (n.jetPush > 0f) d += (Vector3)n.jetDir * (n.jet.Travel(age) * n.jetPush);
+            if (n.jetPush > 0f)
+            {
+                float way = n.jet.Travel(age) * n.jetPush, beyond = n.turnAt > 0f ? Mathf.Max(way - n.turnAt, 0f) : 0f;
+                d += (Vector3)n.jetDir * (way - beyond) + (Vector3)n.turned * beyond;
+            }
             float rise = SmokeTuning.NewTrailRise + n.lift;
             if (rise > 0f)
             {

@@ -392,6 +392,10 @@ namespace RaymarchedPlumeTrails
             Tog("PlumeDeflect", "Flame turned by the pad", "The flame is deflected by the surface it hits.", true);
             Slider("PlumeDeflectSpread", "Turned flame thickening", "How much the deflected flame thickens.", 0.3f, 3f, " x", true);
 
+            Sec(Effects, "Cold propellant");
+            Tog("CryoFrost", "Rime on cold tanks", "White rime on Starship's tanks, as high as the oxygen and the methane stand. It grows on the ground and falls off in flight.");
+            Tog("CryoVapour", "Cold vapour", "White vapour out of the vents, down the tanks and under the engines while the fuelled rocket stands on the ground.");
+
             Sec(Effects, "Engine mist");
             Tog("AltitudeMist", "Mist of liquid engines at altitude", "In thin air and in vacuum a liquid engine blooms into a wide, thin mist behind its flame. Solid boosters have none.");
             Slider("AltitudeMistAmount", "Mist density", "How thick that mist is.", 0f, 3f, "", true);
