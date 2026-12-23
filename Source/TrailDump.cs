@@ -63,7 +63,7 @@ namespace RaymarchedPlumeTrails
                 StringBuilder file = new StringBuilder(frame.Length + (1 << 16));
                 file.Append("header,time=").Append(F(Time.time)).Append(",segments=").Append(segments).Append(",nodes=").Append(nodes)
                     .Append(",push=").Append(F(SmokeTuning.NewTrailJetPush)).Append(",merge=").Append(SmokeTuning.NewTrailMergeNozzles)
-                    .Append(",depthSlices=").Append(SmokeTuning.TrailDepthSlices).Append(",lightEverySample=").Append(SmokeTuning.NewTrailLightEverySample)
+                    .Append(",lightEverySample=").Append(SmokeTuning.NewTrailLightEverySample)
                     .Append(",temporal=").Append(SmokeTuning.TemporalUpscale).Append(",marchScale=").Append(F(SmokeQuality.Current.marchScale))
                     .Append(",lod=").Append(F(SmokeTuning.NewTrailLod)).Append('\n');
                 file.Append("camera,").Append(F(cameraInTrail)).Append(',').Append(F(cameraForward)).Append(',').Append(F(cameraUp)).Append(',').Append(F(verticalFov)).Append('\n');

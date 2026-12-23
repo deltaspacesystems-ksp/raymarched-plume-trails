@@ -1,4 +1,4 @@
-// THE WHITE VAPOUR OF COLD PROPELLANT AND THE DUST UNDER ENGINES (ColdVapour.cs): single soft puffs, each a stretched ball with its own noise that travels and widens with it, five samples of
+// THE WHITE VAPOUR OF COLD PROPELLANT AND THE DUST UNDER ENGINES (ColdVapour.cs): single soft puffs, each a stretched ball with its own noise that travels and widens with it, four samples of
 // it per ray. Not the shader of the trail: thin mist never stops a ray, so marching it cost ten times as much as a launch (measured: 50-110 ms a frame).
 Shader "RaymarchedPlumeTrails/ColdVapour"
 {
@@ -66,7 +66,8 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
                 return o;
             }
 
-            float Nz(float3 p) { return tex3Dlod(_RaymarchedPlumeTrailsNoise, float4(p / _NoiseTilePeriod, 0.0)).r; }
+            // the second mip: samples scattered over the finest one (16 MB) miss the cache of the card, and took most of the time
+            float Nz(float3 p) { return tex3Dlod(_RaymarchedPlumeTrailsNoise, float4(p / _NoiseTilePeriod, 1.0)).r; }
 
             struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };
 
@@ -91,16 +92,18 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
                 // the most this ray can meet, without the noise: the wide thin edges and the last seconds of a puff are most of its pixels and show nothing
                 clip(_PuffAlong[id].w * miss * miss * (t1 - t0) / (1.07 * r) - 0.006);
 
-                const int N = 5;
+                const int N = 4;
                 float jit = frac(sin(dot(i.pos.xy + _PlumeJitter.zw + id * 7.3, float2(12.9898, 78.233))) * 43758.5453);
                 float ds = (t1 - t0) / N, depth = 0.0, sunny = 0.0;
                 float3 sun = _SmokeSunDir.xyz;
+                // the fine noise once for the whole ray, where it passes the middle: along the ray it would only average out
+                float fine = 0.4 * Nz((o + d * max(near, 0.0)) * 4.3 + _PuffSeed[id].yzx);
                 [unroll]
                 for (int k = 0; k < N; k++)
                 {
                     float3 q = o + d * (t0 + ds * (k + jit));
                     float ball = saturate(1.0 - dot(q, q)); ball *= ball;
-                    float n = 0.6 * Nz(q * 1.5 + _PuffSeed[id].xyz) + 0.4 * Nz(q * 4.3 + _PuffSeed[id].yzx);
+                    float n = 0.6 * Nz(q * 1.5 + _PuffSeed[id].xyz) + fine;
                     // the noise eats the thin outside first, and more of it the older the puff is
                     float body = ball * saturate((ball + 4.0 * (n - 0.5) + 0.2 - 0.6 * _PuffSeed[id].w) * 1.8);
                     depth += body; sunny += body * (0.72 + 0.28 * dot(q, sun));
