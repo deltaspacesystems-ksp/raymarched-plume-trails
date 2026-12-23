@@ -12,8 +12,22 @@ namespace RaymarchedPlumeTrails
         private static float lastTime = -100f;                  // when engines last pressed on bare ground, for what is hidden meanwhile
         private float due;                                      // parts of a puff that are waiting
         private int count;
-        private Color ground; private Vector3 groundAt; private float groundTime = -100f;      // the colour of the ground, read now and then
+        private readonly Ground ground = new Ground();
 
+        // the colour of the ground, read now and then
+        internal class Ground
+        {
+            private Color colour; private Vector3 at; private float time = -100f;
+            public Color At(PQ quad, Vector3 hit)
+            {
+                if (Time.time - time > 2f || (hit - at).sqrMagnitude > 100f) { colour = ColourOf(quad, hit); at = hit; time = Time.time; }
+                return colour;
+            }
+        }
+        internal static readonly Color Spray = new Color(0.84f, 0.89f, 0.93f);      // white water
+
+        // density of the air, 1 = Kerbin at sea level
+        public static float Air(Vessel vessel) { return Mathf.Clamp01((float)vessel.atmDensity / 1.225f); }
         public static bool Near(Vessel vessel) { return vessel.radarAltitude < 2f * Reach; }
 
         public void Emit(Vessel vessel, EngineClusterUtils.Below under, float air)
@@ -35,8 +49,7 @@ namespace RaymarchedPlumeTrails
 
             float jet = DustLaw.JetRadius(Mathf.Sqrt(under.area), distance, air), raised = DustLaw.Raised(DustLaw.Pressure(under.thrust, jet), air);
             if (raised < 0.02f) { due = 0f; return; }
-            if (sea) { ground = new Color(0.84f, 0.89f, 0.93f); groundTime = -100f; }
-            else if (Time.time - groundTime > 2f || (hit - groundAt).sqrMagnitude > 100f) { ground = ColourOf(quad, hit); groundAt = hit; groundTime = Time.time; }
+            Color colour = sea ? Spray : ground.At(quad, hit);
             // the flame lights it: without that the dust of a night landing is a black smear on ground that the game does light
             EngineLights.Report(unchecked((int)vessel.persistentId * 31 - 7), null, hit - under.along * Mathf.Min(0.5f * distance, 3f), new Color(1f, 0.8f, 0.6f), 25f + 5f * jet, raised);
 
@@ -45,7 +58,7 @@ namespace RaymarchedPlumeTrails
             {
                 // the golden angle: neighbours in time are not neighbours on the ground. A jet that comes in at an angle throws more of it the way it points
                 Vector3 way = (Quaternion.AngleAxis((count++ * 0.618034f + 0.08f * Random.value) * 360f % 360f, slope) * side + 1.2f * lean).normalized;
-                ColdVapour.Emit(world, hit + way * (0.7f * jet), way, DustLaw.Puff(DustLaw.Size(under.thrust, jet), raised, air, Random.value, Random.value), 1f, 0f, ground, air);
+                ColdVapour.Emit(world, hit + way * (0.7f * jet), way, DustLaw.Puff(DustLaw.Size(under.thrust, jet), raised, air, Random.value, Random.value), 1f, 0f, colour, air);
             }
         }
 
@@ -70,13 +83,20 @@ namespace RaymarchedPlumeTrails
 
         private static readonly List<GameObject> roots = new List<GameObject>();
 
-        // KerbalFX (ImpactPuffs) draws the same dust with flat particles: its engine puffs are not drawn while ours are. Its touchdown bursts stay.
+        // KerbalFX draws the same dust with flat particles, not while ours is on: ImpactPuffs under engines and touchdowns (objects of the scene), RoverDust behind
+        // wheels (on their parts)
         public static void CollectOthers(List<Renderer> found)
         {
-            if (Time.time - lastTime > 2f || !ModCompat.ImpactPuffsPresent) return;
+            if (!ModCompat.KerbalFxPresent) return;
+            bool engines = Time.time - lastTime < 2f;
             SceneManager.GetActiveScene().GetRootGameObjects(roots);
-            foreach (GameObject g in roots) if (g.name == "KerbalFX_EngineGroundPuff") found.AddRange(g.GetComponentsInChildren<Renderer>(true));
+            foreach (GameObject g in roots)
+                if (g.name == "KerbalFX_ImpactRingShockPool" || (engines && g.name == "KerbalFX_EngineGroundPuff")) found.AddRange(g.GetComponentsInChildren<Renderer>(true));
             roots.Clear();
+            foreach (Vessel vessel in FlightGlobals.VesselsLoaded)
+                if (vessel != null && vessel.parts != null) foreach (Part part in vessel.parts)
+                    if (part != null && part.FindModuleImplementing<ModuleWheelBase>() != null)
+                        foreach (Transform t in part.transform) if (t.name == "RoverDustFXEmitter") found.AddRange(t.GetComponentsInChildren<Renderer>(true));
         }
     }
 }

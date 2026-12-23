@@ -3,8 +3,8 @@ using UnityEngine;
 
 namespace RaymarchedPlumeTrails
 {
-    // Draws the puffs of cold vapour that tanks give off (ModuleRPTCryo, law in CryoLaw) and of the dust under engines (GroundDust, law in DustLaw): all of them in one
-    // mesh of squares, into the mod's smoke buffer.
+    // Draws the puffs of cold vapour that tanks give off (ModuleRPTCryo, law in CryoLaw), of the dust under engines (GroundDust) and of what wheels and landings
+    // stir up (ContactDust; both by DustLaw): all of them in one mesh of squares, into the mod's smoke buffer.
 #if !EXPLOSIONS_ONLY
     [KSPAddon(KSPAddon.Startup.Flight, false)]
 #endif
@@ -12,7 +12,7 @@ namespace RaymarchedPlumeTrails
     {
         private const int Most = 256;                // PUFFS in ColdVapour.shader
 
-        private struct Puff { public CryoLaw.Vapour law; public CelestialBody body; public Vector3d at; public Vector3 jet, wind; public float born, dens, drop, seed, air; public Color tint; }      // at, jet, wind: in the frame of the body
+        private struct Puff { public CryoLaw.Vapour law; public CelestialBody body; public Vector3d at; public Vector3 jet, wind, path; public float born, dens, drop, seed, air; public Color tint; }      // at, jet, wind, path: in the frame of the body
         private static readonly List<Puff> puffs = new List<Puff>();
 
         private static Mesh squares;
@@ -24,7 +24,8 @@ namespace RaymarchedPlumeTrails
         internal static void Emit(CelestialBody body, Vector3 from, Vector3 direction, CryoLaw.Vapour law, float density, float drop) { Emit(body, from, direction, law, density, drop, new Color(0.93f, 0.96f, 1f), 1f); }
 
         // drop = how far below it the ground is (m), air = density of the air (0..1): without it there is no wind and no light of the sky
-        internal static void Emit(CelestialBody body, Vector3 from, Vector3 direction, CryoLaw.Vapour law, float density, float drop, Color tint, float air)
+        // path = what it came out of moved this far meanwhile (a wheel), 'from' is the middle of it
+        internal static void Emit(CelestialBody body, Vector3 from, Vector3 direction, CryoLaw.Vapour law, float density, float drop, Color tint, float air, Vector3 path = default(Vector3))
         {
             if (density < 0.02f || puffs.Count >= Most) return;
             Quaternion toBody = Quaternion.Inverse(body.bodyTransform.rotation);
@@ -32,7 +33,7 @@ namespace RaymarchedPlumeTrails
             Vector3 wind = Quaternion.AngleAxis(35f, up) * Vector3.Cross(up, body.bodyTransform.up).normalized * (CryoLaw.Wind * air);
             puffs.Add(new Puff
             {
-                law = law, body = body, at = QuaternionD.Inverse(CapsuleTrail.Rot(body)) * ((Vector3d)from - body.position), jet = toBody * direction, wind = toBody * wind,
+                law = law, body = body, at = QuaternionD.Inverse(CapsuleTrail.Rot(body)) * ((Vector3d)from - body.position), jet = toBody * direction, wind = toBody * wind, path = toBody * path,
                 born = Time.time, dens = density, drop = Mathf.Max(drop, 0f), seed = Random.value * 8f, air = air, tint = tint
             });
         }
@@ -66,7 +67,7 @@ namespace RaymarchedPlumeTrails
                 Vector3 front = Drift(p, p.born, age, radius), end = Drift(p, p.born + p.law.every, p.law.Tail(age), radius), half = 0.5f * (front - end);
                 Quaternion toWorld = p.body.bodyTransform.rotation;
                 Vector3 at = (Vector3)(p.body.position + CapsuleTrail.Rot(p.body) * p.at) + toWorld * (0.5f * (front + end));      // doubles: a planet can be 6000 km wide
-                half = toWorld * half * p.law.Shorten(half.magnitude);
+                half = toWorld * (half * p.law.Shorten(half.magnitude) + 0.5f * p.path);
                 place[i] = new Vector4(at.x, at.y, at.z, radius);
                 along[i] = new Vector4(half.x, half.y, half.z, p.dens * p.law.DepthAt(age));
                 seeds[i] = new Vector4(p.seed, p.seed * 3.1f, 0.06f * age, age / p.law.life);
@@ -78,7 +79,7 @@ namespace RaymarchedPlumeTrails
             float day = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.06f, 0.1f, Vector3.Dot(sky, toSun)));
             block.SetVectorArray("_PuffAt", place); block.SetVectorArray("_PuffAlong", along); block.SetVectorArray("_PuffSeed", seeds); block.SetVectorArray("_PuffTint", tints);
             block.SetVector("_VapourSun", ScattererSun.TintAt(middle) * day);
-            block.SetVector("_VapourSky", new Color(0.20f, 0.25f, 0.32f) * (day * Mathf.Lerp(0.15f, 1f, puffs[0].air)) + new Color(0.012f, 0.014f, 0.02f));
+            block.SetVector("_VapourSky", new Color(0.20f, 0.25f, 0.32f) * (day * Mathf.Lerp(0.15f, 1f, Mathf.Sqrt(puffs[0].air))) + new Color(0.012f, 0.014f, 0.02f));
             EngineLights.FillSmokeLamps(lampAt, lampColour, QuaternionD.identity, Vector3d.zero, Vector3d.zero, SmokeTuning.NewTrailEngineLight);
             block.SetVectorArray("_VapourLamp", lampAt); block.SetVectorArray("_VapourLampCol", lampColour);
             mr.SetPropertyBlock(block);
@@ -88,9 +89,9 @@ namespace RaymarchedPlumeTrails
         private static Vector3 Drift(Puff p, float born, float age, float radius)
         {
             Vector3 up = ((Vector3)p.at).normalized, across = Vector3.Cross(up, p.wind).normalized;
-            float falls = p.law.fall * age - CryoLaw.Wander(born, age, 2) * p.air;
-            return p.jet * p.law.Way(age) + p.wind * (age + CryoLaw.Wander(born, age, 0) / CryoLaw.Wind) + across * CryoLaw.Wander(born, age, 1)
-                - up * Mathf.Min(falls, Mathf.Max(p.drop - 0.35f * radius, 0f));
+            float falls = p.law.Falls(age) - CryoLaw.Wander(born, age, 2) * p.air, way = p.law.Way(age);
+            return p.jet * way + p.wind * (age + CryoLaw.Wander(born, age, 0) / CryoLaw.Wind) + across * CryoLaw.Wander(born, age, 1)
+                - up * Mathf.Min(falls, Mathf.Max(p.drop + Vector3.Dot(p.jet, up) * way - 0.35f * radius, 0f));
         }
 
         private void Create()

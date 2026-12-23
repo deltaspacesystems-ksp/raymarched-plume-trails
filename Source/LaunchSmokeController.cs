@@ -371,7 +371,7 @@ namespace RaymarchedPlumeTrails
             if (SmokeTuning.GroundDust && vessel.mainBody != null && GroundDust.Near(vessel))
             {
                 EngineClusterUtils.Below under = EngineClusterUtils.Beneath(canSpawn ? liveSamples : EngineClusterUtils.GatherEngineSamples(vessel, false, liveSampleBuffer), vessel.upAxis);
-                if (!OnSite(under.at)) dust.Emit(vessel, under, RelativeAirDensity(vessel));
+                if (!OnSite(under.at)) dust.Emit(vessel, under, GroundDust.Air(vessel));
             }
 
             emitLogTimer -= dt0;

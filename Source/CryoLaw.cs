@@ -39,12 +39,14 @@ namespace RaymarchedPlumeTrails
         public struct Vapour
         {
             public float radius, speed, spread, fall, life, dry, every, depth;      // m, m/s, m/s wider, m/s down, s, s, s between two puffs, optical depth when it is new
-            public float mixingLoss, longest;                                       // TrailJet.mixingLoss (thin air stops it later); m: the most it is stretched, 0 = no limit
+            public float settle;                                                    // s: how long it falls like a stone until the air holds it at 'fall'; 0 = at once
+            public float mixingLoss, longest;                                       // TrailJet.mixingLoss (thin air stops it later, 1 = nothing does); m: the most it is stretched, 0 = no limit
             public TrailJet Jet { get { TrailJet j = TrailJet.Make(radius, speed, 0f); j.mixingLoss = mixingLoss; return j; } }
             // a puff is what came out during 'every' seconds: its front has run for 'age', its end for that much less. It reaches from the one to the other, so the next one
             // starts where this one ends, and none of it is ever behind the place it came out of
             public float Tail(float age) { return Math.Max(age - every, 0f); }
-            public float Way(float age) { return Jet.Travel(age); }
+            public float Way(float age) { return mixingLoss < 1f ? Jet.Travel(age) : speed * age; }
+            public float Falls(float age) { return settle > 0f ? fall * (age - settle * (1f - (float)Math.Exp(-age / settle))) : fall * age; }
             public float RadiusAt(float age) { return radius + 0.5f * (Jet.Growth(age) + Jet.Growth(Tail(age))) + spread * age; }
             public float Shorten(float half) { return longest > 0f && half > longest ? longest / half : 1f; }      // half of the length (m) -> by how much it is cut
             // it is all there once it has moved by its own radius: a slow one that was there at once would pop up

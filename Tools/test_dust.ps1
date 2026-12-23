@@ -30,5 +30,19 @@ Check ($moon.Way(1.5) -gt 1.5 * $kerbin.Way(1.5)) "nothing stops it in a vacuum 
 Check ($L::Size(6900, 3) -gt 5 * $L::Size(200, 1)) 'a big rocket raises a big cloud'
 $r = [single]0.34; $g = [single]0.40; $b = [single]0.20; $L::Colour([ref]$r, [ref]$g, [ref]$b); Check ($r -ge $g -and $b -lt $g) "no green dust off grass ($r $g $b)"
 $r = [single]0.42; $g = [single]0.41; $b = [single]0.40; $L::Colour([ref]$r, [ref]$g, [ref]$b); Check ([math]::Abs($r - $b) -lt 0.04) "grey ground, grey dust ($r $g $b)"
+# what lands: a kerbal stepping down nothing, a 5 t lander at 2 m/s a small ring, a stage that falls from the sky a cloud
+Check ($L::Burst(0.1 * 1) -lt $L::LeastBurst -and $L::Burst(0.25 * 2.5 * 4) -gt $L::LeastBurst -and $L::Burst(1e9) -le 12) "size of a touchdown ($($L::Burst(2.5)) m)"
+# height of a puff thrown up at 45 degrees, as ColdVapour.Drift has it (it stops at the surface)
+function Height($p, $t) { 0.707 * $p.Way($t) - $p.Falls($t) }
+function Top($p) { $h = [double]0; for ($t = 0.05; $t -lt $p.life; $t += 0.05) { $h = [math]::Max($h, (Height $p $t)) }; $h }
+$sea = $L::BurstPuff(2, 7, $true, 1, 9.81, 0.5, 0.5)
+Check ((Top $sea) -gt 1 -and (Height $sea $sea.life) -lt 0) "a splash goes up and comes down ($(Top $sea) m)"
+$onMoon = $L::BurstPuff(0.6, 2, $false, 0, 1.63, 0.5, 0.5)
+Check ((Top $onMoon) -gt 0.3 -and (Height $onMoon $onMoon.life) -lt 0) "dust on the Moon falls back ($(Top $onMoon) m)"
+Check ($L::BurstPuff(2, 7, $false, 1, 9.81, 0.5, 0.5).fall -le 0) 'dust hangs in the air'
+Check ($L::Rolled(0.5, 0) -eq 0 -and $L::Rolled(2, 1) -eq 0 -and $L::Rolled(3, 0) -gt 0.1 -and $L::Rolled(20, 1) -eq 1) 'wheels raise dust only once they roll'
+$rover = $L::WheelPuff(0.4, 3.5, 0, 1.63, 0.5, 1); $car = $L::WheelPuff(0.4, 20, 1, 9.81, 0.5, 0.5)
+Check ((Top $rover) -gt 0.2 -and (Top $rover) -lt 2 -and (Height $rover $rover.life) -lt 0) "the fan behind the rover of Apollo ($(Top $rover) m)"
+Check ($car.RadiusAt(3) -gt 3 * $car.radius -and $L::WheelPuffs * $car.life -le 121) "the dust of a car widens ($($car.RadiusAt(3)) m)"
 if ($failed) { "$failed checks failed"; exit 1 }
 "dust OK: Moon at 20 m $([math]::Round((Raised 12 0.75 20 0), 2)); after 1.5 s $([math]::Round($moon.Way(1.5))) m in a vacuum, $([math]::Round($kerbin.Way(1.5))) m in air"
