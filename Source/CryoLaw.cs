@@ -62,6 +62,10 @@ namespace RaymarchedPlumeTrails
             float x = (Wave(time * 0.16f, vent * 7 + 11) + 0.35f * Wave(time * 0.9f, vent * 7 + 12) + 0.35f) / 0.5f;
             return Math.Max(0f, Math.Min(x, 1f));
         }
+        // Many tanks share the puffs there are (ColdVapour.Most): each then lets go fewer and longer ones, so none of the streams is torn. outlets = of the whole rocket
+        public const int Uncrowded = 8;
+        public static float Crowd(int outlets) { return Math.Max(1f, outlets / (float)Uncrowded); }
+        public static Vapour Rarer(Vapour v, float crowd) { v.every *= crowd; return v; }
         public static Vapour Vent(float tankRadius) { return new Vapour { radius = 0.09f * tankRadius, speed = 90f, spread = 0.42f, fall = 0.9f, life = 16f, dry = 5.5f, every = 0.45f, depth = 3.4f }; }
 
         // the air at the cold wall runs down it in wisps that wander round the tank
