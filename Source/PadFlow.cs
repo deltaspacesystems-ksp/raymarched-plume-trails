@@ -17,7 +17,7 @@ namespace RaymarchedPlumeTrails
             public Vector3 turned; public float turnAt;  // after so many metres it turns this way (a wall it climbs); 0 = it runs straight on
             public float share;                          // of the exhaust
             public float halfWidth;                      // m: of the trench it runs in; Open = no walls
-            public int key = -1; public float shown;     // for who draws it: its chain of smoke, its density (eased)
+            public int key = -1; public float shown, dense;     // for who draws it: its chain of smoke, how much of the cloud is there and its density (both eased)
         }
 
         public const int Parcels = 12, MostWays = 6;
@@ -184,7 +184,7 @@ namespace RaymarchedPlumeTrails
                 way.share /= all;
                 if (old == null) continue;
                 Ways.Remove(old);
-                way.key = old.key; way.shown = old.shown;
+                way.key = old.key; way.shown = old.shown; way.dense = old.dense;
                 way.at = Vector3.Lerp(old.at, way.at, 0.5f); way.direction = Vector3.Lerp(old.direction, way.direction, 0.5f); way.share = Mathf.Lerp(old.share, way.share, 0.5f);
             }
             Ways.Clear(); Ways.AddRange(found);

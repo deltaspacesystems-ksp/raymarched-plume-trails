@@ -66,6 +66,8 @@ Check ($P::GroundDensity($P::GroundSpeed(0, 1), $true) -eq 0) 'all in the trench
 $shown = 0.0; $most = 0.0
 for ($t = 0; $t -lt 300; $t++) { $next = $P::GroundEase($shown, $(if ($t -lt 150) { 1 } else { 0.1 }), 0.02); $most = [math]::Max($most, [math]::Abs($next - $shown)); if ($t -eq 149) { Check ($next -gt 0.98) 'the cloud comes in full' }; $shown = $next }
 Check ($most -lt 0.03 -and $shown -lt $P::GroundTrace) "it comes and goes without a jump ($most, $shown)"
+Check ($P::GroundWidth(0) -gt 0 -and $P::GroundWidth(0) -lt 0.3 -and [math]::Abs($P::GroundWidth(1) - 1) -lt 1e-5) 'the cloud grows out from under the rocket to its full width'
+Check ($P::Carried(3, 10) -eq 3 -and [math]::Abs($P::Carried(500, 10) * $P::FlowPeriod - $P::FlowReach * 10) -lt 1e-3) 'the pattern is carried no further than its reach in one cycle'
 $side = 0.0; $up = 0.0; $k = 0.0; $moved = 0.0; $before = $null
 for ($t = 0.0; $t -lt 60; $t += 0.1) {
     $P::Sway($t, 1, [ref]$side, [ref]$up, [ref]$k)

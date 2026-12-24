@@ -35,7 +35,10 @@ foreach ($k in $kinds) {
 Check (Near $soot.Invoke($null, @([Enum]::Parse($kindType, 'Solid'))) 0) 'solid-motor smoke must have no soot by default (it would change the look the trail was tuned on)'
 Check (Near $soot.Invoke($null, @([Enum]::Parse($kindType, 'Hydrolox'))) 0) 'hydrolox must have no soot'
 $sootAt = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetMethod('SootAt', [Reflection.BindingFlags]'NonPublic,Static')
-$kero = [Enum]::Parse($kindType, 'Kerolox'); $prev = 2.0
+$prev = 2.0
+# a node of the trail (a private struct) of kerolox smoke
+$nodeType = $mod.GetType('RaymarchedPlumeTrails.CapsuleTrail').GetNestedType('Node', [Reflection.BindingFlags]'NonPublic')
+$kero = [Activator]::CreateInstance($nodeType); $nodeType.GetField('kind').SetValue($kero, [Enum]::Parse($kindType, 'Kerolox'))
 foreach ($age in 0, 5, 18, 60, 300) {
     $v = $sootAt.Invoke($null, @($kero, [single]$age))
     Check ($v -le $prev + 1e-6 -and $v -ge 0) "soot must thin out with age (age $age -> $v)"

@@ -12,6 +12,7 @@ shader = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Sh
 frag = shader[shader.index("float stepRadius ="):]
 empty_block = frag[:frag.index("continue;")]
 normal_expr = re.search(r"float normalStep = (.*);", empty_block).group(1)
+near_expr = re.search(r"float nearStep = (.*);", empty_block).group(1)      # close to the camera no step is longer than this
 empty_lines = [m.group(0) for m in re.finditer(r"^\s*(?:ds = .*;|if \(!jump\) ds = .*;)", empty_block, re.M)]
 dense_expr = re.search(r"continue;\s*\}\s*(?://[^\n]*\s*)*ds = ([^\n]*);\n", frag).group(1)
 advance_expr = re.search(r"float advance = (max\(step.*?);", shader).group(1)
@@ -37,7 +38,7 @@ def march(radius, offset, k_dither, tmax, max_steps):
         if tt >= tmax or tt > centre + 3 * radius:
             break
         dist = math.hypot(tt - centre, offset)
-        names = {"stepRadius": radius, "tt": tt, "stepDistanceScale": 0.004, "lowT": 1.0, "tmax": tmax, "maxSteps": max_steps, "k": k}
+        names = {"stepRadius": radius, "tt": tt, "stepDistanceScale": 0.004, "lowT": 1.0, "tmax": tmax, "maxSteps": max_steps, "k": k, "nearStep": ev(near_expr, {"tt": tt})}
         if dist >= radius:
             gap = dist - radius
             names["gap"] = gap
@@ -61,7 +62,7 @@ def march(radius, offset, k_dither, tmax, max_steps):
                 tt += advance(ds, k_dither, carried)
                 carried = ds
         else:
-            ds = ev(dense_expr, names)
+            ds = min(ev(dense_expr, names), names["nearStep"])
             step = advance(ds, k_dither, carried)
             carried = ds
             length += min(step, tmax - tt)
@@ -89,7 +90,7 @@ for radius in (1.0, 2.0, 5.0, 12.0):
 # The noise: its measured quantiles (the round lobes, finest mip); the density: the lines of Density().
 skin_expr = re.search(r"return saturate\(float2\((0\.06.*?)\)\);", shader).group(1)
 thin_expr, wide_expr = skin_expr.split(", ")
-for line in ("(bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof) - 0.06", "lerp(0.3, 1.0, smoothstep(0.0, 11.0, radius))", "float hd = n * ero + (1.0 - ero);", "float eroded = hd - (1.0 - shape);"):
+for line in ("(bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof);", "if (lobe > 0.0) lobe *= saturate(3.0 * prof);", "float shape = saturate(prof + lobe - 0.06);", "lerp(0.3, 1.0, smoothstep(0.0, 11.0, radius))", "float hd = n * ero + (1.0 - ero);", "float eroded = hd - (1.0 - shape);"):
     assert line in shader, "Density() has changed, check EmptySkin(): " + line
 QUANTILES = ((0.0, 0.0), (0.5, 0.429), (0.9, 0.602), (0.99, 0.742), (0.999, 0.831), (0.9999, 0.897), (1.0, 1.0))
 
@@ -116,7 +117,8 @@ for erosion in (0.5, 0.8, 1.0):
                 continue
             young, ero, seen = smooth(radius / 18.0), erosion * (0.3 + 0.7 * smooth(radius / 11.0)), 0
             for i in range(8000):
-                shape = clamp(prof + (noise(rng) - 0.5) * billow * young + (noise(rng) - 0.5) * detail * young * (1 - 0.6 * prof) - 0.06, 0.0, 1.0)
+                lobe = (noise(rng) - 0.5) * billow * young + (noise(rng) - 0.5) * detail * young * (1 - 0.6 * prof)
+                shape = clamp(prof + (lobe * min(3 * prof, 1) if lobe > 0 else lobe) - 0.06, 0.0, 1.0)
                 seen += shape > ero * (1 - noise(rng))
             worst = max(worst, seen / 8000)
             if seen / 8000 > 0.01:
