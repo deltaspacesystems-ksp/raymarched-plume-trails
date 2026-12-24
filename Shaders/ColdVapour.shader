@@ -1,4 +1,4 @@
-// THE WHITE VAPOUR OF COLD PROPELLANT AND THE DUST UNDER ENGINES (ColdVapour.cs): single soft puffs, each a stretched ball with its own noise that travels and widens with it, four samples of
+// THE WHITE VAPOUR OF COLD PROPELLANT AND THE DUST UNDER ENGINES (ColdVapour.cs): single soft puffs, each a stretched ball with its own noise that travels and widens with it, a few samples of
 // it per ray. Not the shader of the trail: thin mist never stops a ray, so marching it cost ten times as much as a launch (measured: 50-110 ms a frame).
 Shader "RaymarchedPlumeTrails/ColdVapour"
 {
@@ -20,7 +20,7 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
             #pragma fragment frag
             #include "UnityCG.cginc"
 
-            #define PUFFS 256              // ColdVapour.Most
+            #define PUFFS 512              // ColdVapour.Most
             sampler3D _RaymarchedPlumeTrailsNoise;
             float _NoiseTilePeriod;
             sampler2D_float _CameraDepthTexture;
@@ -102,28 +102,36 @@ Shader "RaymarchedPlumeTrails/ColdVapour"
                 // the most this ray can meet, without the noise: the wide thin edges and the last seconds of a puff are most of its pixels and show nothing
                 clip(_PuffAlong[id].w * miss * miss * (t1 - t0) / (1.07 * r) - 0.006);
 
-                const int N = 4;
+                const int N = 5;
                 float jit = frac(sin(dot(i.pos.xy + _PlumeJitter.zw + id * 7.3, float2(12.9898, 78.233))) * 43758.5453);
                 float ds = (t1 - t0) / N, depth = 0.0, sunny = 0.0;
-                float3 sun = _SmokeSunDir.xyz;
-                // the fine noise once for the whole ray, where it passes the middle: along the ray it would only average out
-                float fine = 0.4 * Nz((o + d * max(near, 0.0)) * 4.3 + _PuffSeed[id].yzx);
+                float3 sun = _SmokeSunDir.xyz, toSun = sun + axis * (dot(sun, axis) * squeeze);
+                toSun /= max(length(toSun), 1e-3);
+                float old = _PuffSeed[id].w, thick = _PuffAlong[id].w;
+                // The fine noise once for the whole ray, where it passes the middle: along the ray it would only average out. The coarse one bends it, so it is drawn out
+                // into threads and curls instead of grains.
+                float3 mid = o + d * max(near, 0.0);
+                float bend = Nz(mid * 0.8 + _PuffSeed[id].zxy) - 0.5;
+                float fine = 0.26 * Nz(mid * 3.1 + _PuffSeed[id].yzx + 0.9 * bend) + 0.18 * Nz(mid * 7.3 + _PuffSeed[id].zxy - 1.4 * bend);
                 [unroll]
                 for (int k = 0; k < N; k++)
                 {
                     float3 q = o + d * (t0 + ds * (k + jit));
                     float ball = saturate(1.0 - dot(q, q)); ball *= ball;
-                    float n = 0.6 * Nz(q * 1.5 + _PuffSeed[id].xyz) + fine;
+                    float n = 0.56 * Nz(q * 1.4 + _PuffSeed[id].xyz + 0.5 * bend) + fine;
                     // the noise eats the thin outside first, and more of it the older the puff is
-                    float body = ball * saturate((ball + 4.0 * (n - 0.5) + 0.2 - 0.6 * _PuffSeed[id].w) * 1.8);
-                    depth += body; sunny += body * (0.72 + 0.28 * dot(q, sun));
+                    float body = ball * saturate((ball + 5.0 * (n - 0.5) + 0.25 - 0.9 * old) * 1.8);
+                    // its own shadow: how much of it lies between here and the sun, by one look half a radius that way
+                    float3 lit = q + 0.5 * toSun;
+                    float cover = saturate(1.0 - dot(lit, lit)); cover *= saturate((cover + 5.0 * (0.56 * Nz(lit * 1.4 + _PuffSeed[id].xyz + 0.5 * bend) + fine - 0.5) + 0.25 - 0.9 * old) * 1.8);
+                    depth += body; sunny += body * (0.42 + 0.72 * exp(-0.9 * thick * cover));
                 }
                 clip(depth - 1e-4);
                 sunny /= depth;
                 // 1.07: the way through the middle of the profile (1 - q^2)^2, in radii
-                float alpha = 1.0 - exp(-_PuffAlong[id].w * depth * ds / (1.07 * r));
+                float alpha = 1.0 - exp(-thick * depth * ds / (1.07 * r));
                 float mu = saturate(dot(D, sun));
-                float3 light = _VapourSun.rgb * (sunny * (0.8 + 0.9 * mu * mu * mu * mu)) + _VapourSky.rgb + i.lamps;
+                float3 light = _VapourSun.rgb * (sunny * (0.85 + 0.6 * mu * mu * mu * mu * (1.0 - 0.8 * alpha))) + _VapourSky.rgb + i.lamps;
                 fo.col = fixed4(_PuffTint[id].rgb * light * alpha, alpha);
                 float away = near > 0.0 ? near : t0;
                 fo.aux = float4(away, 1.0, ScreenStep(O + D * away, O + D * away)) * alpha;

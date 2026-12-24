@@ -33,9 +33,12 @@ namespace RaymarchedPlumeTrails
         // What the smoke of an opening does: the liquid engines leave steam (as thick at the opening, but it evaporates on its way), the solid motors smoke. Set by eye.
         // It ends when the rocket is high enough that hardly any of its exhaust reaches the trench.
         public static float Density(float exitSpeed, float share, bool solid) { return (solid ? 1f : 0.6f) * Math.Min(exitSpeed / 40f, 1f) * Math.Min(share / 0.1f, 1f); }
-        public static float Life(bool solid) { return solid ? 100f : 18f; }                                  // seconds
-        public static float Evaporation(bool solid) { return solid ? 0f : 4f; }                             // seconds until a third of the steam is left; 0 = never
-        public static float Thin(float evaporation, float age) { return evaporation > 0f ? (float)Math.Exp(-age / evaporation) : 1f; }
+        public static float Life(bool solid) { return solid ? 100f : 34f; }                                  // seconds
+        public static float Evaporation(bool solid) { return solid ? 25f : 5.5f; }                            // seconds until a third of it is left
+        // ONE CLOUD: dying smoke of a pad keeps its full extent and only gets thinner, down to nothing at the end of its life. Shrunk by its age like the trail (FadeAt), it
+        // came apart: the noise ate all but separate tufts.
+        public static float Thin(float evaporation, float age, float life) { return (float)Math.Exp(-age / evaporation) * Math.Max(0f, 1f - age / life); }
+        public const float Whole = 2f;              // the 'firm' of such smoke: above 1 the noise only shapes its surface (Density in TrailCapsules.shader)
         public static float Lift(bool solid) { return solid ? 1.6f : 2.4f; }                                 // m/s: hot and wet, it rises faster than the trail
         public static float Interval(int exits) { return 0.05f * Math.Max(exits, 2); }                      // seconds between two nodes of one opening
         public static float Expansion(float stopRadius) { return 1.1f * stopRadius / 45f; }                 // of the trail's own final width (CapsuleTrail.JetRadius)

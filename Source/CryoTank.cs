@@ -268,7 +268,7 @@ namespace RaymarchedPlumeTrails
             if (drop < 0f) return;
             Vector3 ground = under - up * (drop - 0.4f * radius);
             if (Due(201, CryoLaw.Column(radius).every) && drop > 2f * radius) ColdVapour.Emit(vessel.mainBody, under, Vector3.zero, CryoLaw.Column(radius), chill, drop);
-            Vector3 side = Vector3.Cross(up, vessel.mainBody.bodyTransform.up).normalized;
+            Vector3 side = ColdVapour.East(vessel.mainBody, up);
             for (int i = 0; i < CryoLaw.Pools; i++)
                 if (Due(202 + i, CryoLaw.Pool(radius).every)) ColdVapour.Emit(vessel.mainBody, ground, Quaternion.AngleAxis(CryoLaw.PoolAngle(Time.time, i) * Mathf.Rad2Deg, up) * side, CryoLaw.Pool(radius), chill, 0.4f * radius);
         }
