@@ -38,6 +38,11 @@ foreach ($name in 'Vent', 'Wisp', 'Column', 'Pool') {
 # all that a full Starship gives off at once fits into the 512 puffs of ColdVapour (booster and ship, two tanks and four vents each)
 $count = 0; foreach ($x in @('Vent', 8), @('Wisp', 4), @('Column', 1), @('Pool', $L::Pools)) { $v = $L::($x[0])(4.5); $count += $x[1] * [math]::Ceiling($v.life / $v.every) }
 Check ($count -le 480) "a Starship needs $count puffs"
+foreach ($n in 1, 8, 20, 60) {      # single tanks on top of each other and side by side: a vent and a wisp each
+    $c = $L::Crowd($n); $sum = 0; foreach ($x in 'Vent', 'Wisp') { $v = $L::Rarer($L::$x(1.25), $c); $sum += $n * [math]::Ceiling($v.life / $v.every) }
+    Check ($sum -le 470) "$n tanks need $sum puffs"
+}
+Check ($L::Crowd(8) -eq 1) 'a Starship vents as finely as ever'
 $open = 0; for ($t = 0; $t -lt 600; $t += 0.5) { $o = $L::Open($t, 1); Check ($o -ge 0 -and $o -le 1) 'a vent is between shut and open'; $open += $o / 1200 }
 Check ($open -gt 0.4 -and $open -lt 0.95) "a vent is open for most of the time, not always ($open)"
 if ($failed) { "$failed checks failed"; exit 1 }

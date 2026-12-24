@@ -16,6 +16,7 @@ namespace RaymarchedPlumeTrails
         [KSPField] public string vents = "";             // transforms the vapour leaves by, forward = outwards (of many the four farthest apart); none = one at the top of every tank
         [KSPField] public string bare = "";              // regular expression: meshes (or a parent's name) that get no rime
         [KSPField] public float radius = 0f;             // of the tank, m; 0 = measured
+        [KSPField] public bool rime = true;              // false = only the vapour (another mod draws the ice)
 
         private class Tank { public string[] resources; public float bottom, top, loose; public CryoLaw.Frost frost; }      // loose = plates of rime about to fall off
         private struct Spot { public Vector3 at, normal; }
@@ -25,14 +26,14 @@ namespace RaymarchedPlumeTrails
         private const int MostTanks = 4;                 // _FrostTank in CryoFrost.shader
         private readonly List<Tank> inside = new List<Tank>();
         private readonly List<Outlet> outlets = new List<Outlet>();
-        private readonly List<Material> rime = new List<Material>();
+        private readonly List<Material> coats = new List<Material>();
         private readonly List<Spot> spots = new List<Spot>();                // places on the rimed walls, even over their area, in the frame of the part
         private readonly List<GameObject> shells = new List<GameObject>();
         private readonly Dictionary<int, float> lastPuff = new Dictionary<int, float>();
         private readonly Vector4[] bands = new Vector4[MostTanks];
         private static ParticleSystem ice;
         private Regex without;
-        private float low, high, waited, seed;
+        private float low, high, waited, seed, crowd = 1f;
         private double then;
         private bool ready, measured, rolledOut, dressed, feeds;
 
@@ -166,7 +167,7 @@ namespace RaymarchedPlumeTrails
                 r.sharedMaterials = all;
                 m.SetMatrix("_MeshToPart", part.transform.worldToLocalMatrix * f.transform.localToWorldMatrix);
                 m.SetInt("_FrostTanks", inside.Count); m.SetFloat("_FrostSeed", seed);
-                rime.Add(m); shells.Add(shell);
+                coats.Add(m); shells.Add(shell);
                 if (f.sharedMesh.isReadable) Spread(f.sharedMesh, part.transform.worldToLocalMatrix * f.transform.localToWorldMatrix);
             }
         }
@@ -204,8 +205,8 @@ namespace RaymarchedPlumeTrails
         private void Strip()
         {
             foreach (GameObject g in shells) if (g != null) Destroy(g);
-            foreach (Material m in rime) if (m != null) Destroy(m);
-            shells.Clear(); rime.Clear(); spots.Clear(); dressed = false;
+            foreach (Material m in coats) if (m != null) Destroy(m);
+            shells.Clear(); coats.Clear(); spots.Clear(); dressed = false;
         }
 
         private void Update()
@@ -231,12 +232,12 @@ namespace RaymarchedPlumeTrails
                 if (firing && spots.Count > 0 && ShaderCache.IceFallShader != null && !vessel.packed && vessel.srfSpeed < 100.0) Shed(t, before - t.frost.thick);
                 most = Mathf.Max(most, t.frost.thick);
             }
-            bool white = most > 0.02f && ModSettings.Enabled && SmokeTuning.CryoFrost && ShaderCache.CryoFrostShader != null;
+            bool white = rime && most > 0.02f && ModSettings.Enabled && SmokeTuning.CryoFrost && ShaderCache.CryoFrostShader != null;
             if (white && !dressed) Dress(); else if (!white && dressed) Strip();
             if (white)
             {
                 for (int i = 0; i < inside.Count; i++) bands[i] = new Vector4(Place(inside[i], 0f).y, Place(inside[i], inside[i].frost.line).y, inside[i].frost.thick, radius);
-                foreach (Material m in rime) m.SetVectorArray("_FrostTank", bands);
+                foreach (Material m in coats) m.SetVectorArray("_FrostTank", bands);
             }
             if (vessel.LandedOrSplashed && !vessel.packed && !firing && moist > 0.05f && ModSettings.Enabled && SmokeTuning.CryoVapour) Steam(moist);
         }
@@ -245,19 +246,21 @@ namespace RaymarchedPlumeTrails
         {
             Vector3 up = vessel.upAxis;
             float held = 0f;
+            if (Due(203 + CryoLaw.Pools, 2f)) crowd = CryoLaw.Crowd(Open());
+            CryoLaw.Vapour wisp = CryoLaw.Rarer(CryoLaw.Wisp(radius), crowd), vent = CryoLaw.Rarer(CryoLaw.Vent(radius), crowd);
             for (int i = 0; i < inside.Count; i++)
             {
                 Tank t = inside[i]; float fill = Fill(t); held += fill / inside.Count;
-                if (fill <= CryoLaw.LeastFill || !Due(i, CryoLaw.Wisp(radius).every)) continue;
+                if (fill <= CryoLaw.LeastFill || !Due(i, wisp.every)) continue;
                 float turn = CryoLaw.WispAngle(Time.time + 9f * seed, i);
-                Puff(Place(t, t.frost.line) + new Vector3(Mathf.Cos(turn), 0f, Mathf.Sin(turn)) * radius, Vector3.zero, CryoLaw.Wisp(radius), moist * t.frost.thick * CryoLaw.Open(Time.time, 20 + i), up);
+                Puff(Place(t, t.frost.line) + new Vector3(Mathf.Cos(turn), 0f, Mathf.Sin(turn)) * radius, Vector3.zero, wisp, moist * t.frost.thick * CryoLaw.Open(Time.time, 20 + i), up);
             }
             for (int i = 0; i < outlets.Count; i++)
             {
                 Outlet o = outlets[i];
-                if (Fill(inside[o.tank]) < 0.05f || !Due(100 + i, CryoLaw.Vent(radius).every)) continue;
+                if (Fill(inside[o.tank]) < 0.05f || !Due(100 + i, vent.every)) continue;
                 Puff(o.at != null ? part.transform.InverseTransformPoint(o.at.position) : o.place, o.at != null ? o.at.forward : part.transform.TransformDirection(o.way),
-                    CryoLaw.Vent(radius), moist * CryoLaw.Open(Time.time + 9f * seed, i), up);
+                    vent, moist * CryoLaw.Open(Time.time + 9f * seed, i), up);
             }
             float chill = moist * CryoLaw.Chill(held);
             if (chill <= 0f) return;
@@ -271,6 +274,14 @@ namespace RaymarchedPlumeTrails
             Vector3 side = ColdVapour.East(vessel.mainBody, up);
             for (int i = 0; i < CryoLaw.Pools; i++)
                 if (Due(202 + i, CryoLaw.Pool(radius).every)) ColdVapour.Emit(vessel.mainBody, ground, Quaternion.AngleAxis(CryoLaw.PoolAngle(Time.time, i) * Mathf.Rad2Deg, up) * side, CryoLaw.Pool(radius), chill, 0.4f * radius);
+        }
+
+        // how many outlets of the whole rocket have something behind them
+        private int Open()
+        {
+            int open = 0;
+            foreach (ModuleRPTCryo tank in vessel.FindPartModulesImplementing<ModuleRPTCryo>()) foreach (Outlet o in tank.outlets) if (tank.Fill(tank.inside[o.tank]) >= 0.05f) open++;
+            return open;
         }
 
         private void Puff(Vector3 place, Vector3 way, CryoLaw.Vapour law, float density, Vector3 up)

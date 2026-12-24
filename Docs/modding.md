@@ -84,6 +84,7 @@ Starship Launch Expansion.
         vents = VentTransform                        // optional: transforms the vapour leaves by (forward = outwards); of more than four, the four farthest apart; without it one at the top of every tank
         bare = heatshield|tiles                      // optional: regular expression, meshes (or their parents) that get no rime
         radius = 0                                   // optional: of the tank (m); 0 = measured
+        rime = true                                  // optional: false = only the vapour, no ice
     }
 }
 ```
@@ -91,7 +92,7 @@ Starship Launch Expansion.
 The rime reaches as high as each resource stands in its tank, grows on the ground in moist air, half of it falls off in plates when the engines light, and the rest goes in
 flight. The vapour shows while the rocket stands on the ground with its engines off; once the tanks are more than half full a cloud also pools
 under the engines that stand below them.
-KerbalFrost draws its own ice on every cold tank: list your parts in its `excludedParts`, as `cryo.cfg` does.
+KerbalFrost draws its own ice on every cold tank: list your parts in its `excludedParts`, as `cryo.cfg` does, or give them the vapour alone (`rime = false`).
 
 ## `RPT_ENGINE`: one engine, or a kind of engines
 
