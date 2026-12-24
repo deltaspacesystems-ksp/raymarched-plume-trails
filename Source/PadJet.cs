@@ -58,8 +58,11 @@ namespace RaymarchedPlumeTrails
         public const float GroundKept = 0.5f;        // the share of the momentum left after the turn on flat ground. Set by eye
         public const float GroundMixing = -1f;       // TrailJet.mixingLoss: 0.4 m of radius per metre of way; drawn 1.6 times as wide (CapsuleTrail.Inflate) 6 jets overlap
         public const float LeastGround = 0.2f;       // density: thinner than this it is hardly seen, but costs the most (no ray ends in it)
-        // eased in and out (0.7 s): the cloud is wide where it starts, at once it would jump into the picture; below a trace nothing is laid
-        public static float GroundEase(float shown, float density, float seconds) { return shown + ((density < LeastGround ? 0f : density) - shown) * (1f - (float)Math.Exp(-seconds / 0.7f)); }
+        // 0 = none, 1 = all of it, eased in and out (0.7 s). The cloud GROWS out from under the rocket (GroundWidth): thinned out instead, it came in torn pieces all over
+        // its width that filled up afterwards
+        public static float GroundEase(float shown, float density, float seconds) { return Eased(shown, density < LeastGround ? 0f : 1f, seconds); }
+        public static float Eased(float value, float goal, float seconds) { return value + (goal - value) * (1f - (float)Math.Exp(-seconds / 0.7f)); }
+        public static float GroundWidth(float shown) { return 0.25f + 0.75f * shown; }
         public const float GroundTrace = 0.02f;
         public static float GroundLift(bool solid) { return 0.4f * Lift(solid); }                           // it spreads low before it rises
         public static float GroundRadius(float nozzleRadius, float height) { return 0.8f * JetRadius(nozzleRadius, height); }
@@ -109,7 +112,10 @@ namespace RaymarchedPlumeTrails
             return 1f - 0.88f * Math.Max(braking, standing);
         }
 
-        public const float FlowPeriod = 0.8f;        // s: how long a pattern of lobes is carried by the jet before a new one takes over (TrailCapsules.shader, FlowingLobes)
+        // s: how long a pattern of lobes is carried by the jet before a new one takes over (TrailCapsules.shader, FlowingLobes). At 0.8 s the lobes of a pad flickered: they
+        // came in torn pieces, filled up and were gone. At most this many radii in one cycle, or the pattern is squeezed into stripes.
+        public const float FlowPeriod = 2f, FlowReach = 2.5f;
+        public static float Carried(float speed, float radius) { return Math.Min(speed, FlowReach * radius / FlowPeriod); }      // the speed at which the pattern is seen to move
 
         // The jet out of an opening sways and pulses. Without it all smoke of a pad that stands still would run along one line: a smooth cone.
         // Swing to the side and up (as tangents), and the speed as a factor.

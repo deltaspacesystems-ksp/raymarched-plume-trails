@@ -399,6 +399,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 return saturate(float2(0.06 + 0.066 * _TrLook.y, 0.06 + 0.221 * _TrLook.y - 0.24 * (_TrLook3.y + _TrLook5.y)));
             }
 
+            float _TrFlowReach;                    // how far the pattern is carried in one cycle at most, in radii of the smoke (PadJet.FlowReach)
             static float gLobe;                    // the cauliflower noise at the point, set by Density: the tongues of the fire of a flame trench
             float3 _TrDust;                        // the colour of the dust (GroundDust.Colour)
             float _TrSootDark;                     // how dark full soot is: the smoke keeps 1 - this of its light (SmokeTuning.TrailSootDarkness)
@@ -566,12 +567,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 #endif
             }
 
-            // Polynomial smooth union rounds the seam where neighbouring trails meet.
-            float MergeProfile(float a, float b)
-            {
-                float h = saturate(1.0 - abs(a - b) / 0.08);
-                return max(a, b) + 0.02 * h * h;
-            }
+            // How much one capsule counts among those that cover a point: its length against its radius. Counted alike, two short pieces weighed twice as much as the one
+            // piece that takes their place when a node goes, and with the firm edge that little change made whole lumps of smoke jump into the picture.
+            float LengthShare(float l2, float r) { return min(sqrt(l2) / r + 0.05, 1.0); }
 
             // Minimize distance-to-axis divided by the local radius. Projection onto
             // the bare axis misses smoke from the wide end of a tapered segment.
@@ -612,9 +610,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         float r = lerp(A.w, B.w, h) * _TrLook3.x; float d2 = dot(q, q);
                         if (d2 >= r * r) continue;
                         float pr = (1.0 - sqrt(d2) / r) * lerp(M.x, M.y, h);
-                        float weight = pr;
+                        float weight = pr * LengthShare(l2, r);
                         float w = weight * M.z * _TrLook.x / r;
-                        prof = MergeProfile(prof, pr);
+                        prof = max(prof, pr);
                         sumP += weight; sumW += w; sumWr += w * r;
                         gap = 0.0;
                     }
@@ -707,9 +705,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float pr = (1.0 - nd) * fade;
                             if (pr <= 0.0) continue;
                             float4 H = _TrSeg[s * TR_SEG_STRIDE + 3];
-                            float weight = pr;
+                            float weight = pr * LengthShare(l2, r);
                             float w = weight * M.z * lerp(H.z, H.w, h) * _TrLook.x / r;      // the density of this capsule: constant column of smoke / radius
-                            prof = MergeProfile(prof, pr);
+                            prof = max(prof, pr);
                             sumP += weight; sumW += w; sumWr += w * r; sumWf += w * M.w;
                             [branch] if (axisMotionWeight >= 0.0)
                             {
@@ -785,9 +783,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float2 phase = float2(_TrFlow.y, frac(_TrFlow.y + 0.5));
                 float a = 1.0 - abs(2.0 * phase.x - 1.0), b = 1.0 - a;
                 float3 jump = float3(37.3, 71.9, 53.7);
-                // no further than a lobe or two in one cycle: where the jet is thin and slows down fast, a longer way squeezed the pattern into stripes across it
+                // no further than a few lobes in one cycle: where the jet is thin and slows down fast, a longer way squeezed the pattern into stripes across it
+                // (the history of the temporal upscale is carried at the same speed: CapsuleTrail.Carried)
                 float3 way = gFlow * _TrFlow.x;
-                way *= min(1.0, 1.2 * radius / length(way));
+                way *= min(1.0, _TrFlowReach * radius / length(way));
                 float3 la = Lobes(p - way * (phase.x - 0.5) + jump * _TrFlow.z, radius, foot, lite);
                 float3 lb = Lobes(p - way * (phase.y - 0.5) + jump * _TrFlow.w, radius, foot, lite);
                 float3 mixed = 0.5 + (la * a + lb * b - 0.5) / sqrt(a * a + b * b);      // the mean of two patterns is flatter than one: the contrast is given back
@@ -810,7 +809,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 gLobe = bn2;
                 // young, thin smoke is a smooth column: the lobes grow with the radius (otherwise a thread of radius 5 m is a string of beads)
                 float young = smoothstep(0.0, 18.0, radius);
-                float shape = saturate(prof + (bn - 0.5) * _TrLook3.y * young + (bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof) - 0.06);
+                float lobe = (bn - 0.5) * _TrLook3.y * young + (bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof);
+                // a lobe grows out of the body: far out on the rim, where none is left, it was a torn piece on its own, ahead of the cloud that filled in after it
+                if (lobe > 0.0) lobe *= saturate(3.0 * prof);
+                float shape = saturate(prof + lobe - 0.06);
                 // the erosion is weaker on a thin young jet (a few metres): the noise is tied to the radius, so a full erosion there broke it into beads
                 // Keep the existing edge erosion, but leave more continuous fog in
                 // the core. Otherwise the widening smoke exposes the full noise contrast.
@@ -939,7 +941,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float3 L = float3(0.0, 0.0, 0.0);
                 float distAcc = 0.0, distW = 0.0, dbgA = 0.0, dbgB = 0.0;
                 float3 dispAcc = float3(0.0, 0.0, 0.0);
-                float3 litCache = float3(0.7, 0.7, 0.7); float dlCache = 0.0; int litTick = 0;
+                float3 litCache = float3(0.7, 0.7, 0.7); float dlCache = 0.0, litRun = 0.0; int litTick = 0;
                 float ds = 2.0;
                 // interleaved gradient noise (low discrepancy, no clumps) plus the golden ratio per frame: the grain is spread evenly and the temporal accumulation removes it
                 // faster than white noise would (a hash of the pixel looks like sandpaper)
@@ -983,6 +985,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     float stepDistanceScale = 0.002 * (1.0 + _TrLod);
                     float lowT = min(1.0 / max(T, 1.0 / 255.0), 2.0);
                     float stepRadius = samplingRadius > 0.0 ? min(rad, samplingRadius) : rad;
+                    // Close to the camera no step is longer than a share of the way to it: a shred of the firm smoke is thinner than a step made for the whole cloud, neighbouring
+                    // rays hit it or missed it, and the rim came apart into dots. Ends to matter some 20 m away
+                    float nearStep = 0.2 + 0.07 * tt;
                     if (prof <= 0.0)
                     {
                         // empty: the step is the distance to the nearest bound (the sphere or the capsule): never over a piece of smoke.
@@ -995,6 +1000,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         // Skimming along many bounds must not eat the whole budget (it used to: holes), so a short step is lengthened toward what the steps left can cover - but
                         // never a jump (it ends just before the smoke) and never past a third of the radius here: how far the ray goes on says nothing about how thin the smoke is
                         if (!jump) ds = max(ds, min((tmax - tt) / float(max(maxSteps - k, 1)), max(stepRadius * 0.35, 1.0)));
+                        if (!jump) ds = min(ds, nearStep);
                         litTick = 0;                           // no gas here: the light of the last sample belongs to another piece of smoke
                         if (jump)
                         {
@@ -1014,6 +1020,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     ds = max(clamp((0.075 * stepRadius + tt * stepDistanceScale) * lowT, 0.1, 80.0), min((tmax - tt) / float(max(maxSteps - k, 1)), stepRadius * 0.35));
                     // No smoke here yet: the more the noise takes away (nprof), the farther the next smoke
                     if (den <= 0.0005) ds = max(ds, stepRadius * min(-0.35 * nprof, 0.2));
+                    float whole = ds;
+                    ds = min(ds, nearStep);
                     // This sample stands for the stretch to the next one. NOT cut where the list of capsules ends (the next sample takes a new one): cut there, the
                     // samples of neighbouring rays met at one depth. The last stretch ends where the ray ends (the scene behind the smoke)
                     float advance = DitheredAdvance(ds, ditherK, carried);
@@ -1028,6 +1036,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         int lightInterval = max((int)_TrQuality.w, 1);
                         if (lodF > 2.5) lightInterval = max(lightInterval, 4);
                         bool freshLight = litTick == 0 || T > _TrLightReuseT || (litTick % lightInterval) == 0;
+                        // (the short steps next to the camera take the light of the sample before: it changes over a whole step, not over a shred)
+                        if (litTick > 0 && litRun < 0.7 * whole && ds < whole) freshLight = false;
+                        litRun = freshLight ? advance : litRun + advance;
                         litTick++;
                         [branch] if (freshLight)
                         {
@@ -1210,6 +1221,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     else litTick = 0;                          // a gap in the gas: no light is carried across it
                     tt += advance;
                 }
+                // a ray that was stopped lets nothing through: the last 2 % of a flame many times brighter than white shone through the thickest smoke
+                if (T < 0.02) { L /= 1.0 - T; T = 0.0; }
                 [branch] if (_TrAerial.y > 0.0 && distW > 0.0)
                     L = ApplyTrailAerial(L, 1.0 - T, Ow, Dw, distAcc / distW);
 

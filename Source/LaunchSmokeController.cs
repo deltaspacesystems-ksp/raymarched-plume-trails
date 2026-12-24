@@ -506,7 +506,9 @@ namespace RaymarchedPlumeTrails
                 if (bareSite) { dense = DustLaw.CloudDensity(left, nozzle, distance, air); fire = 0f; }
                 way.shown = PadJet.GroundEase(way.shown, dense, TimeWarp.fixedDeltaTime);
                 if (speed < PadJet.LeastSpeed || way.shown < PadJet.GroundTrace) continue;      // the chain times out
-                if (way.key < 0) way.key = nextTrailKey++;
+                if (way.key < 0) { way.key = nextTrailKey++; way.dense = dense; }
+                way.dense = PadJet.Eased(way.dense, dense, TimeWarp.fixedDeltaTime);      // a steep fall along the cloud was seen as a jump whenever a node in it went
+                if (!trench) { width *= PadJet.GroundWidth(way.shown); dense = Mathf.Max(way.dense, PadJet.LeastGround); } else dense = way.dense * way.shown;
                 PadExits.HideDust(at + along * distance);
                 Vector3 from = trench ? (Vector3)(siteAt + way.at) : at + along * distance + up * (0.3f * radius);      // in the open it is one cloud from where it hits
                 PadJet.Sway(Time.time, way.key, out side, out rise, out pulse);
@@ -518,10 +520,10 @@ namespace RaymarchedPlumeTrails
                 motion.life = PadJet.Life(thick); motion.lift = trench ? PadJet.Lift(thick) : PadJet.GroundLift(thick); motion.evaporation = PadJet.Evaporation(thick);
                 motion.every = trench ? PadJet.Interval(flow.Ways.Count) : PadJet.GroundInterval; motion.fire = fire;
                 if (bareSite) { motion.dust = 1f; motion.jet = TrailJet.Make(width, DustLaw.CloudSpeed * speed * pulse, 0f, air); motion.jet.mixingLoss = DustLaw.CloudMixing; motion.life = DustLaw.CloudLife; motion.lift = DustLaw.CloudLift; motion.evaporation = DustLaw.CloudThins; }
-                CapsuleTrail.Instance.Push(way.key, world, from, width, way.shown, false, width, motion, PlumeKind.Solid, CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
+                CapsuleTrail.Instance.Push(way.key, world, from, width, dense, false, width, motion, PlumeKind.Solid, CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
                 jetPts.Clear(); jetPts.Add(from);      // no root, only the link from the newest node
-                CapsuleTrail.Instance.TrySetHead(way.key, jetPts, width, width, way.shown, Color.clear, width, false);
-                if (trench && !bareSite) EngineLights.Report(-1000000 - way.key, world.bodyTransform, from, trenchFire, PadJet.LampRange(width), PadJet.LampPower * way.shown);
+                CapsuleTrail.Instance.TrySetHead(way.key, jetPts, width, width, dense, Color.clear, width, false);
+                if (trench && !bareSite) EngineLights.Report(-1000000 - way.key, world.bodyTransform, from, trenchFire, PadJet.LampRange(width), PadJet.LampPower * dense);
             }
         }
 

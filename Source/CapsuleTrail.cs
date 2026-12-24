@@ -720,6 +720,7 @@ namespace RaymarchedPlumeTrails
         private static void CarryHistory(ref EvaluatedNode a, ref EvaluatedNode b, Vector2 run, float dt)
         {
             Vector3 back = (b.position - a.position).normalized * dt;
+            run = new Vector2(PadJet.Carried(run.x, Inflate * a.radius), PadJet.Carried(run.y, Inflate * b.radius));
             a.motion += (Vector4)(back * (run.x * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 9f, run.x))));
             b.motion += (Vector4)(back * (run.y * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(3f, 9f, run.y))));
         }
@@ -883,7 +884,7 @@ namespace RaymarchedPlumeTrails
                 {
                     tipRun = new Vector2(newest.jet.SpeedAt(now - newest.t), newest.jet.speed);
                     flowing = true;
-                    EvaluatedNode opening = new EvaluatedNode { position = tip, motion = tipMotion };
+                    EvaluatedNode opening = new EvaluatedNode { position = tip, radius = tipRadius, motion = tipMotion };
                     CarryHistory(ref last, ref opening, tipRun, dt);
                     tipMotion = opening.motion;
                 }
@@ -1020,6 +1021,7 @@ namespace RaymarchedPlumeTrails
             mb.SetVector("_TrDusk", dusk);
             // the pattern that runs with the smoke of a flame trench (FlowingLobes in the shader); x = 0: no such smoke, nothing is computed
             float cycle = now / PadJet.FlowPeriod;
+            mb.SetFloat("_TrFlowReach", PadJet.FlowReach);
             mb.SetVector("_TrFlow", new Vector4(flowing ? PadJet.FlowPeriod : 0f, cycle % 1f, Mathf.Floor(cycle) % 64f, Mathf.Floor(cycle + 0.5f) % 64f + 0.5f));
             mb.SetVector("_TrLook6", new Vector4(SmokeTuning.NewTrailFill, 0.5f, SmokeTuning.NewTrailLightSoft, SmokeTuning.NewTrailSoftDensity ? 1f : 0f));      // y: the noise moves the edge of the fill (no straight band)
             mb.SetVector("_TrLook5", new Vector4(SmokeTuning.NewTrailSilver, SmokeTuning.NewTrailDetail, 0f, SmokeTuning.NewTrailRoundLobes));
