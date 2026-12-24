@@ -31,7 +31,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
         //   + 1  B      xyz = the second end, w = its radius
         //   + 2  M      (fade at A, fade at B, density, firmness of the edge)
         //   + 3  H      (heat at A, heat at B, density multiplier at A, at B)      heat: the hot exhaust next to the nozzle
-        //   + 4  K      (soot at A, soot at B, speed at A, at B)                            soot: 0 = white smoke, 1 = black (what the engine type leaves)
+        //   + 4  K      (soot at A, soot at B, speed at A, at B)                            soot: 0 = white smoke, 1 = black (what the engine type leaves), below 0 = dust of the ground, -1 = all of it
         #define TR_SEG_STRIDE 5
 
         // Enumerate the intersected blocks in the same order as the full scan.
@@ -400,6 +400,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             }
 
             static float gLobe;                    // the cauliflower noise at the point, set by Density: the tongues of the fire of a flame trench
+            float3 _TrDust;                        // the colour of the dust (GroundDust.Colour)
             float _TrSootDark;                     // how dark full soot is: the smoke keeps 1 - this of its light (SmokeTuning.TrailSootDarkness)
 
             // the ray against the capsule s: the stretch of the ray that can lie in it (a little too long, never too short)
@@ -1037,8 +1038,23 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         // Keep the sun march for the light-depth debug view at night.
                         bool sampleSun = day > 0.0 || _TrDebug > 3.5;
                         uint2 sunMask, skyMask;
+                        // THE LIGHT OF THE FLAMES (EngineLights; the scene itself is not lit by this mod): the smoke near a burning engine takes its colour, by day
+                        // and by night. The intensity is the light at 10 m (LaunchSmokeController) and falls with the square of the distance; the range only ends it
+                        // (the first slot is the first one filled: dark there = no flame burns, nothing to add up)
+                        float3 lamps = float3(0.0, 0.0, 0.0), toLamps = float3(0.0, 0.0, 0.0);
+                        [branch] if (any(_TrLampCol[0].rgb > 0.0))
+                            for (int li = 0; li < 4; li++)
+                            {
+                                float3 toLamp = _TrLamp[li].xyz - p;
+                                float d2 = dot(toLamp, toLamp), x2 = d2 / max(_TrLamp[li].w * _TrLamp[li].w, 1.0);
+                                float3 one = _TrLampCol[li].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 0.01 * d2));
+                                lamps += one; toLamps += toLamp * (max(one.r, one.g) / sqrt(max(d2, 0.01)));
+                            }
+                        bool sampleLamps = TRAIL_PHYSICAL > 0.5 && max(lamps.r, lamps.g) > 0.02;
+                        float lampReach = Ls * 0.3;
+                        float3 lampL = sampleLamps ? toLamps / max(length(toLamps), 1e-4) : upL;
                         LightBlocksInReach(p, sunL, sampleSun ? Ls : 0.0,
-                            upL, sampleSky ? Ls * 0.4 : 0.0, sunMask, skyMask);
+                            lampL, sampleSky ? Ls * 0.4 : sampleLamps ? lampReach : 0.0, sunMask, skyMask);      // the palette light looks up, the physical one to the flames
                         #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
                         float sunEntry, sunExit;
                         gSunSegments = sampleSun ? SegmentsOnRay(p, sunL, 0.0, Ls, sunEntry, sunExit) : uint2(0u, 0u);
@@ -1124,44 +1140,50 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float sc = directT * directPh + (BeerMS(dl) + 0.5 * back * BeerMS(dl * 0.2)) * indirectPh * edgeK;          // dl: the depth the light feels (self-shadow depth setting)
                             float3 skyAmb = _TrAmbSky.rgb;
                             float skyL = dot(skyAmb, float3(0.3333, 0.3333, 0.3333));
-                            skyAmb = lerp(float3(skyL, skyL, skyL), skyAmb, 0.9);      // the shadows take the blue of the sky
+                            skyAmb = max(lerp(float3(skyL, skyL, skyL), skyAmb, 1.5), 0.0);      // the shadows take the blue of the sky: with less of it steam looked like brown dust
+                            sunCol = lerp(sunCol, dot(sunCol, float3(0.3, 0.6, 0.1)), 0.5);      // the eye takes sunlit steam for white even at a low sun
                             // the clouds of EVE above the smoke: the sun through them (the sky light dims a little under a cloud deck too)
                             float cloudT = EveCloudLight(mul(transpose(R), p) + _TrAnchorW.xyz, normalize(mul(transpose(R), sunL)));
                             // Broad sky light follows the smooth profile, not individual
                             // noise peaks that were producing bright and dark patches.
-                            float skyDepth = prof * 3.0;
+                            float skyDepth = prof * 6.0;             // at 3 the valleys between the lobes were as bright as their crests
                             // Under a cloud the smoke is grey, never black (KSP draws in gamma space: a small value is black on the screen): the cloud scatters
                             // part of the sun down, and the sky light stays for the most part
                             lit = sunCol * (sc * _TrKsa.y * day * lerp(0.15, 1.0, cloudT)) + skyAmb * (lerp(1.0 - 0.55 * back, 1.0, BeerMS(dl)) * BeerMS(skyDepth) * _TrKsa.z * lerp(0.7, 1.0, cloudT));
                         }
                         lit *= _TrTint.rgb;
+                        [branch] if (max(lamps.r, lamps.g) > 0.0)
+                        {
+                            // the lobes shade each other from the flame too: without that its light lay flat over all of them
+                            float dlLamp = 0.0;
+                            [branch] if (sampleLamps && any(skyMask != 0u))
+                            {
+                                #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
+                                float lampEntry, lampExit;
+                                gSunSegments = SegmentsOnRay(p, lampL, 0.0, lampReach, lampEntry, lampExit);
+                                #else
+                                FindLightCapsules(p, lampL, lampReach, skyMask);
+                                #endif
+                                for (int jl = 0; jl < 2; jl++)
+                                {
+                                    float pl, rl, nl, gl, sampleRadius;
+                                    dlLamp += Density(p + lampL * (lampReach * (jl + lightJit) * 0.5), pl, rl, nl, gl, sampleRadius, true, false, -1.0, lampReach * 0.5) * (lampReach * 0.5);
+                                }
+                                dlLamp *= _TrLook4.x;
+                            }
+                            lamps *= 1.1 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                     // the rim gets more of it than the core
+                            lamps *= lerp(exp(-dlLamp), BeerMS(dlLamp), 0.8) * lerp(1.0, 0.2, day);      // next to the sun a flame lights little: in full it washed the lobes out
+                            // a lamp can be 10 strong. Each colour fills up by itself, as on film: orange far from the flame, golden next to it (all three scaled
+                            // alike it was a dull brown at night); the limit of 2.6 before that keeps the strongest from turning white
+                            lamps *= 2.6 / (2.6 + max(lamps.r, max(lamps.g, lamps.b)));
+                            lit += 1.5 * (1.0 - exp(-lamps));
+                        }
                         litCache = lit; dlCache = dl;
                         }
                         float3 lit = litCache; float dl = dlCache;
                         // THE SUN SHINING THROUGH: toward the sun the thin parts (edges, wisps) pass the beam on and glow, brighter than the sunlit surface (not clamped:
                         // it is a light, not an albedo); the beam keeps the colour of the sun (red at a low sun) and dies in the thick parts (exp(-depth))
                         lit += sunCol * (exp(-dl * 1.6) * directPh * _TrLook5.x * day) * (1.0 - TRAIL_PHYSICAL);      // (the physical light has its own direct lobe)
-                        // the light of the engine's flame: falls off with the distance from it (the smoke next to the nozzle glows)
-                        // THE LIGHT OF THE FLAMES (EngineLights; the scene itself is not lit by this mod): the smoke near a burning engine takes its colour,
-                        // by day and by night. The intensity is the light at 10 m (LaunchSmokeController) and falls with the square of the distance; the
-                        // range only ends it
-                        // (the first slot is the first one filled: dark there = no flame burns, nothing to add up)
-                        [branch] if (any(_TrLampCol[0].rgb > 0.0))
-                        {
-                            float3 lamps = float3(0.0, 0.0, 0.0);
-                            for (int li = 0; li < 4; li++)
-                            {
-                                float3 toLamp = p - _TrLamp[li].xyz;
-                                float d2 = dot(toLamp, toLamp), x2 = d2 / max(_TrLamp[li].w * _TrLamp[li].w, 1.0);
-                                lamps += _TrLampCol[li].rgb * (saturate((1.0 - x2) * 5.0) / (1.0 + 0.01 * d2));
-                            }
-                            lamps *= 0.6 * lerp(0.4, 1.0, BeerMS(prof * 3.0));                     // the rim gets more of it than the core
-                            // a lamp can be 10 strong. Each colour fills up by itself, as on film: orange far from the flame, golden next to it (all three scaled
-                            // alike it was a dull brown at night); the limit of 2.6 before that keeps the strongest from turning white
-                            lamps *= 2.6 / (2.6 + max(lamps.r, max(lamps.g, lamps.b)));
-                            lamps = 1.5 * (1.0 - exp(-lamps));
-                            lit += lamps;
-                        }
                         float stepT = exp(-den * stretch);
                         float a = 1.0 - stepT;
                         // THE HOT EXHAUST GLOWS: next to the nozzle the gas is still hot (a light of its own, not lit), orange fading into the grey smoke;
@@ -1173,12 +1195,12 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         [branch] if (heat < 0.0)
                         {
                             float hot = saturate(0.7 - 1.1 * heat - 1.7 * lobe) * saturate(-6.0 * heat);
-                            h2 = smoothstep(0.0, 0.5, hot); sunless = 0.95;
-                            glow = lerp(float3(1.3, 0.62, 0.04), float3(2.7, 1.05, 0.17), hot * hot) * h2;      // orange where it dies, yellow at the opening. With less green it is a neon red at night
+                            h2 = smoothstep(0.35 * day, 0.5 + 0.35 * day, hot); sunless = 0.95;      // next to sunlit steam the dying fire is not seen: it was a mustard stain
+                            glow = lerp(float3(1.3, 0.62, 0.04), float3(2.7, 1.05, 0.17), hot * hot) * h2; glow = lerp(glow, 2.0 * glow + 0.24 * glow.r, day);      // orange where it dies, yellow at the opening. With less green it is a neon red at night
                         }
                         // hot gas scatters little sunlight (it is a thin, glowing gas, not yet soot and droplets): the glow takes over, the colour stays orange
                         // SOOT absorbs: the dark smoke of a fuel-rich engine returns less of the light that reaches it (the glow of the hot gas is its own light)
-                        float3 dL = T * a * (lit * (1.0 - sunless * h2) * (1.0 - _TrSootDark * saturate(soot)) + glow);      // 0.85 left the hot gas next to the nozzle nearly black where its glow is weak
+                        float3 dL = T * a * (lit * (1.0 - sunless * h2) * (soot < 0.0 ? lerp(float3(1.0, 1.0, 1.0), _TrDust, saturate(-soot)) : 1.0 - _TrSootDark * saturate(soot)) + glow);      // 0.85 left the hot gas next to the nozzle nearly black where its glow is weak
                         L += dL;
                         float wgt = T * a;
                         distAcc += tt * wgt; distW += wgt; dispAcc += wgt * pdisp;

@@ -21,6 +21,10 @@ namespace RaymarchedPlumeTrails
             return Math.Max(0f, Math.Min((pressure / first - 1f) / 4f, 1f));
         }
 
+        // THE CLOUD of it in thick air (LaunchSmokeController.EmitGround): cold, so it rolls out lower and slower than the hot smoke and hangs, thinning for half a minute
+        public const float CloudLife = 26f, CloudThins = 11f, CloudLift = 0.5f, CloudSpeed = 0.6f, CloudMixing = -0.4f;
+        public static float CloudDensity(float thrustKN, float nozzleRadius, float height, float air) { return 0.9f * Raised(Pressure(thrustKN, JetRadius(nozzleRadius, height, air)), air); }
+
         public const int Most = 120;                 // puffs in the air at once
         public static float PerSecond(float air) { return Most / Life(air); }
         private static float Life(float air) { return Mix(2.2f, 6f, Root(air)); }

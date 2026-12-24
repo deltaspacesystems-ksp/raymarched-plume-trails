@@ -258,8 +258,8 @@ namespace RaymarchedPlumeTrails
         public static bool EveCalibOverlay = false;          // red over the ground where the trail thinks EVE's clouds cast their shadow (calibration)        // the axes of the mapping of EVE's light volume (calibration; 0..15)
         public static bool NewTrailPhysicalLight = true;    // sun scattering + sky light added (the model of cloud renderers and KSA) instead of the blend of the old palette
         public static float NewTrailSunBright = 7f;          // the physical light: brightness of the sun
-        public static float NewTrailSkyBright = 1f;          // the physical light: brightness of the sky light
-        public static float NewTrailExposure = 1f;           // the physical light by day: exposure of the film curve (0 = off, the light is written as it is and clips to white)
+        public static float NewTrailSkyBright = 3f;          // the physical light: brightness of the sky light
+        public static float NewTrailExposure = 0.6f;         // the physical light by day: exposure of the film curve (0 = off, the light is written as it is and clips to white)
         public static float NewTrailGamma = 1.2f;              // ... and the gamma after the curve (higher = lighter shadows)
         public static float NewTrailRoundLobes = 1.0f;      // 0 = the fbm noise (stringy), 1 = round perlin-worley lobes (like KSA); above 1 the lobes are fuller (less eroded)
         public static float NewTrailGlow = 0f;              // the glow of the hot exhaust next to the nozzle: off, it washed the head of the trail out into a flat yellow-white
@@ -276,9 +276,9 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailMaxRadius = 300f;       // the radius old smoke grows to over two minutes (m); the jet itself stops at CapsuleTrail.JetRadius
         public static float NewTrailGrowTau = 6f;          // the time of growth (s)
         public static float NewTrailLife = 420f;            // the life of the smoke (s), it fades evenly from birth
-        public static float NewTrailDensityK = 8f;           // optical density control. The renderer compresses high values before dividing by radius.
+        public static float NewTrailDensityK = 40f;          // optical density control. The renderer compresses high values before dividing by radius.
         public static bool NewTrailSoftDensity = false;      // false = the classic density law (the control is the extinction, a firm edge, as in the first 1.1.0 build); true = the soft law of build 12 (high values compressed, feathered edge, a weaker erosion inside)
-        public static float NewTrailErosion = 0.8f;         // how deep the noise cuts into the shape (0..1)
+        public static float NewTrailErosion = 1f;         // how deep the noise cuts into the shape (0..1)
         public static float NewTrailSharpness = 0.95f;       // the sharpness of the eroded edge (high = crisp cauliflower; 0.45 with the thin smoke of K 8 read as fog)
         public static float NewTrailLightSoft = 0f;       // the edge sharpness the LIGHT march sees (the eye sees NewTrailSharpness): soft shadows inside the smoke (0 = same as the eye)
         // THE TRAIL BY ENGINE TYPE: how much smoke (density) and how wide (size) the trail of an engine that burns this is, relative to a solid motor (1). 0 density = no trail
@@ -341,10 +341,10 @@ namespace RaymarchedPlumeTrails
         // SOOT: how dark the smoke of each kind is where it leaves the engine (0 = white, 1 = black). RP-1 burns fuel-rich and leaves soot; hydrogen and methane none to
         // speak of; the white smoke of a solid motor (alumina) is the look the trail was tuned on, so it stays at 0. The soot thins out with age as the air dilutes it, and
         // the smoke goes on as the plain white-grey one.
-        public static float TrailSootSolid = 0f, TrailSootKerolox = 0.55f, TrailSootHydrolox = 0f;
+        public static float TrailSootSolid = 0f, TrailSootKerolox = 0.25f, TrailSootHydrolox = 0f;
         public static float TrailSootMethalox = 0.08f, TrailSootHypergolic = 0.12f, TrailSootNuclear = 0f;
         public static float TrailSootTime = 18f;            // s: the soot falls to 1/e of its first value in this time
-        public static float TrailSootDarkness = 0.8f;       // how dark full soot is: the smoke keeps 1 - this of its light
+        public static float TrailSootDarkness = 0.6f;       // how dark full soot is: the smoke keeps 1 - this of its light
         public static float TrailSoot(PlumeKind k)
         {
             switch (k)
@@ -376,12 +376,12 @@ namespace RaymarchedPlumeTrails
         public static float NewTrailEndAltitude = 25f;      // km: the trail does not exist above this altitude (0 = no limit); below it the smoke thins out over the fade length
         public static float NewTrailFadeLength = 10f;       // km: the length over which the trail thins out before it ends
         public static float NewTrailFill = 0f;              // the inner fill: from this profile inward the smoke is solid (the noise shapes only the surface; 0 = off)
-        public static float NewTrailNoiseFreq = 0.005f;    // noise frequency (1/m) at the radius of 80 m: the lobes are about 1 / this wide
-        public static float NewTrailShadowExt = 1.4f;       // how much of the extinction the light feels (self-shadow depth)
+        public static float NewTrailNoiseFreq = 0.01f;    // noise frequency (1/m) at the radius of 80 m: the lobes are about 1 / this wide
+        public static float NewTrailShadowExt = 0.6f;       // how much of the extinction the light feels (self-shadow depth)
         public static float NewTrailLightReach = 1.2f;      // the length of the light march (in radii)
         public static float NewTrailSkyOcc = 0.8f;          // how much the smoke above blocks the sky light (dark undersides)
         public static float NewTrailEngineLight = 1.0f;     // the light of the engine's flame on the smoke next to it (0 = off)
-        public static float NewTrailNoiseMip = 0.25f;        // the noise is read at the mip of the step of the ray (the footprint x this; 0 = always the finest level, 0.25 = two levels sharper than the step)
+        public static float NewTrailNoiseMip = 0.1f;         // the noise is read at the mip of the step of the ray (the footprint x this; 0 = always the finest level, 0.1 = three levels sharper than the step)
         public static float NewTrailLod = 1f;                // level of detail: the trail uses every 2nd node beyond 1 km and every 4th beyond 3 km from the camera (x the distances; 0 = off)
         public static bool NewTrailMergeNozzles = true;     // close nozzles pointing the same way hand over to one common column; off = every nozzle keeps its own trail
         public static float NewTrailJetPush = 1f;          // how hard the jet of a nozzle throws the fresh smoke on: 1 = by the jet law (TrailJet: it also widens it), 0 = it stays where it is born
@@ -395,10 +395,10 @@ namespace RaymarchedPlumeTrails
         public static bool NewTrailLightEverySample = true;  // every sample of the smoke gets its own light while the ray lets through more than a tenth; off = reused for 2-4 samples (faster, flat plates)
         public static bool NewTrailShadowMap = true;        // the cast shadow and the far part of the light of the trail come from shadow maps (cascades drawn from the sun); off = every pixel marches a ray toward the sun
         public static float NewTrailFarShadow = 0.5f;       // how much of the smoke farther toward the sun than the light march reaches (from the maps) shades the smoke itself (0 = none)
-        public static float NewTrailDetail = 0.35f;           // the second, smaller scale of lobes (cauliflower) on the big ones
+        public static float NewTrailDetail = 0.6f;            // the second, smaller scale of lobes (cauliflower) on the big ones
         public static float NewTrailSilver = 6f;            // the light that shines through the thin parts of the smoke toward the sun (silver lining), 0 = off
         public static float NewTrailTint = 0.4f;           // how much of the colour of the light (low sun, sky, ground) the smoke keeps: 0 = neutral grey, 1 = all of it
-        public static float NewTrailBillow = 0f;             // how far the big lobes move the edge (fraction of the radius)
+        public static float NewTrailBillow = 1.5f;           // how far the big lobes move the edge (fraction of the radius)
         public static float NewTrailBillowFreq = 0.37f;     // the frequency of the big lobes relative to the erosion noise
         public static float NewTrailLightGain = 0.7f;      // how much of the sun the smoke takes (low = more contrast inside the plume)
         public static float NewTrailSun = 5f;               // the brightness of the sun-lit smoke
