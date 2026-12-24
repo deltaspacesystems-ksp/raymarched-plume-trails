@@ -210,7 +210,7 @@ namespace RaymarchedPlumeTrails
             Slider("NewTrailLife", "Stays for", "How long the smoke hangs in the sky before it has gone. Each engine type can shorten or lengthen this (Engine types).", 20f, 1200f, " s");
             Slider("NewTrailEndAltitude", "No smoke above", "The trail stops at this altitude. 0 = no limit.", 0f, 100f, " km");
             Slider("NewTrailFadeLength", "Thins out over", "The smoke fades out gradually over this many km below that altitude.", 1f, 50f, " km");
-            Slider("NewTrailDensityK", "Thickness", "How dense the smoke is (the density times the radius of the column).", 1f, 30f);
+            Slider("NewTrailDensityK", "Thickness", "How dense the smoke is (the density times the radius of the column).", 1f, 100f);
             Tog("NewTrailSoftDensity", "Soft, see-through edges", "On: the smoke thins out softly towards the edge. Off: the classic column with a firm edge.");
             Tog("NewTrailMergeNozzles", "Merge close nozzles into one column", "Off: every nozzle leaves a trail of its own.");
 
@@ -219,7 +219,7 @@ namespace RaymarchedPlumeTrails
             Slider("NewTrailSharpness", "Edge sharpness", "How crisp the outline of the smoke is.", 0f, 0.98f);
             Slider("NewTrailFill", "Solid core", "How much of the inside is solid, so that the noise only shapes the surface. 0 = off.", 0f, 0.9f);
             Slider("NewTrailRoundLobes", "Round lobes", "0 = stringy wisps, 1 and more = round billows.", 0f, 1.5f);
-            Slider("NewTrailBillow", "Big lobes", "How strongly the big billows stand out.", 0f, 1.2f);
+            Slider("NewTrailBillow", "Big lobes", "How strongly the big billows stand out.", 0f, 3f);
             Slider("NewTrailBillowFreq", "Big lobes: how many", "How many big billows there are along the trail.", 0.1f, 1f);
             Slider("NewTrailDetail", "Small lobes on the big ones", "Cauliflower: small billows on the big ones.", 0f, 0.8f);
             Slider("NewTrailNoiseFreq", "Lobe size", "The frequency of the lobes (per metre at 80 m): lower = bigger lobes.", 0.002f, 0.05f);
@@ -249,7 +249,7 @@ namespace RaymarchedPlumeTrails
             if (SmokeTuning.NewTrailPhysicalLight)
             {
                 Slider("NewTrailSunBright", "Sun brightness", "How bright the sunlit side is.", 0.5f, 12f, "", true);
-                Slider("NewTrailSkyBright", "Sky light", "How much light the sky adds in the shade.", 0f, 3f, "", true);
+                Slider("NewTrailSkyBright", "Sky light", "How much light the sky adds in the shade.", 0f, 6f, "", true);
                 Slider("NewTrailExposure", "Exposure by day", "A film curve that keeps bright smoke from burning out. 0 = none.", 0f, 2f, "", true);
                 Slider("NewTrailGamma", "Shadow lift", "Lifts the dark side of the smoke (gamma).", 1f, 2.4f, "", true);
             }
@@ -434,7 +434,7 @@ namespace RaymarchedPlumeTrails
 
             Sec(Quality, "Cost of the picture");
             Slider("NewTrailLod", "Detail far away", "Level of detail far from the camera: 0 = off, 1 = default, more = coarser (faster).", 0f, 4f);
-            Slider("NewTrailNoiseMip", "Noise filtering", "The noise is filtered to the step of the ray. 0 = off, 0.25 = default, more = softer.", 0f, 2f);
+            Slider("NewTrailNoiseMip", "Noise filtering", "The noise is filtered to the step of the ray. 0 = off, 0.1 = default, more = softer.", 0f, 2f);
             Tog("NewTrailShadowMap", "Shadow maps", "The shadows of the trail come from maps rendered from the sun. Off: a ray to the sun for every pixel (slow).");
             Tog("NewTrailLightEverySample", "Own light for every sample", "Off: the light is reused between samples (faster, but see-through smoke looks flat).");
         }

@@ -74,4 +74,5 @@ for ($t = 0.0; $t -lt 60; $t += 0.1) {
     $before = $side
 }
 Check ($moved -gt 2) 'the jet of a standing pad moves'
+Check ($P::LeftBehind(-20, $true) -eq 1 -and $P::LeftBehind(0, $false) -eq 1 -and $P::LeftBehind(0, $true) -lt 0.2 -and $P::LeftBehind(60, $false) -lt 0.2) 'a climb keeps its whole trail, a landing burn hardly any'
 if ($script:failed) { "$($script:failed) FAILED"; exit 1 } else { 'pad jet: all OK' }

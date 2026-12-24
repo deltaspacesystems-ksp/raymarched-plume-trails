@@ -5,7 +5,8 @@ using UnityEngine.SceneManagement;
 namespace RaymarchedPlumeTrails
 {
     // The dust that the engines of one vessel blow off the bare ground of a planet, and the white spray off the sea (law: DustLaw, drawn by ColdVapour). Launch sites and
-    // buildings have no dust, they get the smoke of LaunchSmokeController.EmitGround.
+    // buildings have no dust, they get the smoke of LaunchSmokeController.EmitGround, and so does bare ground in thick air: there the dust is a cloud of the same kind in
+    // the colour of the ground, and these puffs are for thin air, for the sea and for when the smoke of the pads is off.
     internal class GroundDust
     {
         private const float Reach = 120f;                       // m from the engines to the ground
@@ -24,6 +25,8 @@ namespace RaymarchedPlumeTrails
                 return colour;
             }
         }
+        // for the cloud of EmitGround: thick dust is deeper in colour than one grain, its light has met many (the square)
+        public Color Colour(PQ quad, Vector3 hit) { lastTime = Time.time; Color c = ground.At(quad, hit); return c * c; }
         internal static readonly Color Spray = new Color(0.84f, 0.89f, 0.93f);      // white water
 
         // density of the air, 1 = Kerbin at sea level

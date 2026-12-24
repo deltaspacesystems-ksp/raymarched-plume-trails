@@ -30,6 +30,9 @@ Check ($moon.Way(1.5) -gt 1.5 * $kerbin.Way(1.5)) "nothing stops it in a vacuum 
 Check ($L::Size(6900, 3) -gt 5 * $L::Size(200, 1)) 'a big rocket raises a big cloud'
 $r = [single]0.34; $g = [single]0.40; $b = [single]0.20; $L::Colour([ref]$r, [ref]$g, [ref]$b); Check ($r -ge $g -and $b -lt $g) "no green dust off grass ($r $g $b)"
 $r = [single]0.42; $g = [single]0.41; $b = [single]0.40; $L::Colour([ref]$r, [ref]$g, [ref]$b); Check ([math]::Abs($r - $b) -lt 0.04) "grey ground, grey dust ($r $g $b)"
+# the cloud in thick air: a Falcon 9 that lands (850 kN) raises it from some 90 m on, a lunar lander on Kerbin does not from 20 m
+Check ($L::CloudDensity(850, 0.55, 400, 1) -eq 0 -and $L::CloudDensity(850, 0.55, 80, 1) -gt 0.1 -and $L::CloudDensity(850, 0.55, 5, 1) -gt 0.8) "the cloud of a landing ($($L::CloudDensity(850, 0.55, 80, 1)) at 80 m)"
+Check ($L::CloudDensity(12, 0.75, 20, 1) -lt 0.05) 'a weak engine in thick air raises no cloud from 20 m'
 # what lands: a kerbal stepping down nothing, a 5 t lander at 2 m/s a small ring, a stage that falls from the sky a cloud
 Check ($L::Burst(0.1 * 1) -lt $L::LeastBurst -and $L::Burst(0.25 * 2.5 * 4) -gt $L::LeastBurst -and $L::Burst(1e9) -le 12) "size of a touchdown ($($L::Burst(2.5)) m)"
 # height of a puff thrown up at 45 degrees, as ColdVapour.Drift has it (it stops at the surface)

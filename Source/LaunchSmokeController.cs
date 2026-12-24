@@ -448,7 +448,7 @@ namespace RaymarchedPlumeTrails
         }
 
         private double siteLatitude, siteLongitude, siteAltitude;        // where this vessel last stood on a launch site, or what was built where its exhaust hits
-        private bool hasSite; private CelestialBody siteBody;
+        private bool hasSite, bareSite; private CelestialBody siteBody;      // bareSite: the bare ground of a planet, its cloud is dust
         private readonly PadFlow flow = new PadFlow();                   // where the exhaust runs from there, measured from the site
         private Vector3d siteAt;
         private PadFlow.Ray siteRay;
@@ -463,16 +463,17 @@ namespace RaymarchedPlumeTrails
             return Vector3.ProjectOnPlane((Vector3)(at - site), vessel.upAxis).magnitude <= SiteRadius;
         }
 
-        private void SetSite(CelestialBody world, Vector3d place)
+        private void SetSite(CelestialBody world, Vector3d place, bool bare = false)
         {
+            bareSite = bare;
             world.GetLatLonAlt(place, out siteLatitude, out siteLongitude, out siteAltitude);
             siteAt = place; hasSite = true; siteBody = world;
             siteRay = (Vector3 from, Vector3 way, float length, out float d, out Vector3 n) => SurfaceProbe.Along((Vector3)(siteAt + from), way, length, out d, out n);
             flow.Forget();
         }
 
-        // What misses the trench hits the ground under the rocket and runs on where the site lets it (PadFlow). On launch sites and on whatever is built (a landing pad),
-        // not on the bare ground of a planet (GroundDust).
+        // What misses the trench hits the ground under the rocket and runs on where the site lets it (PadFlow): smoke or steam on launch sites and on whatever is built (a
+        // landing pad), on the bare ground of a planet the dust it tears loose (DustLaw).
         private void EmitGround(List<EngineSample> samples, float inTrenches, float air)
         {
             CelestialBody world = vessel.mainBody;
@@ -484,12 +485,15 @@ namespace RaymarchedPlumeTrails
             float distance; Vector3 slope; Collider surface;
             if (!SurfaceProbe.Along(at, along, GroundReach, out distance, out slope, out surface)) return;
             bool built = surface.GetComponentInParent<PQ>() == null, stands = vessel.situation == Vessel.Situations.PRELAUNCH || !string.IsNullOrEmpty(vessel.landedAt);
+            Vector3 hit = at + along * distance;
+            if (bareSite && (built || (world.ocean && world.GetAltitude(hit) < 0.0))) hasSite = bareSite = false;      // from the ground onto a pad, or out over the sea
             if (built && stands && (!hasSite || (vessel.CoMD - siteAt).magnitude > 20.0)) SetSite(world, vessel.CoMD);
             else if (!OnSite(at))
             {
-                if (!built) return;
-                SetSite(world, at + along * distance);
+                if (!built && (!SmokeTuning.GroundDust || (world.ocean && world.GetAltitude(hit) < 0.0) || SurfaceProbe.OnShip(vessel, at, along, distance))) return;
+                SetSite(world, hit, !built);
             }
+            if (bareSite) CapsuleTrail.DustColour = dust.Colour(surface.GetComponentInParent<PQ>(), hit);
 
             bool thick = under.solid > 0.5f * under.thrust;
             float nozzle = Mathf.Sqrt(under.area), radius = PadJet.GroundRadius(nozzle, distance), trenches = 0f;
@@ -499,6 +503,7 @@ namespace RaymarchedPlumeTrails
             {
                 float width, speed, dense, fire, side, rise, pulse;
                 bool trench = PadJet.WayJet(left, way.share, trenches, way.halfWidth, radius, thick, out width, out speed, out dense, out fire);
+                if (bareSite) { dense = DustLaw.CloudDensity(left, nozzle, distance, air); fire = 0f; }
                 way.shown = PadJet.GroundEase(way.shown, dense, TimeWarp.fixedDeltaTime);
                 if (speed < PadJet.LeastSpeed || way.shown < PadJet.GroundTrace) continue;      // the chain times out
                 if (way.key < 0) way.key = nextTrailKey++;
@@ -512,10 +517,11 @@ namespace RaymarchedPlumeTrails
                 motion.push = 1f;
                 motion.life = PadJet.Life(thick); motion.lift = trench ? PadJet.Lift(thick) : PadJet.GroundLift(thick); motion.evaporation = PadJet.Evaporation(thick);
                 motion.every = trench ? PadJet.Interval(flow.Ways.Count) : PadJet.GroundInterval; motion.fire = fire;
+                if (bareSite) { motion.dust = 1f; motion.jet = TrailJet.Make(width, DustLaw.CloudSpeed * speed * pulse, 0f, air); motion.jet.mixingLoss = DustLaw.CloudMixing; motion.life = DustLaw.CloudLife; motion.lift = DustLaw.CloudLift; motion.evaporation = DustLaw.CloudThins; }
                 CapsuleTrail.Instance.Push(way.key, world, from, width, way.shown, false, width, motion, PlumeKind.Solid, CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
                 jetPts.Clear(); jetPts.Add(from);      // no root, only the link from the newest node
                 CapsuleTrail.Instance.TrySetHead(way.key, jetPts, width, width, way.shown, Color.clear, width, false);
-                if (trench) EngineLights.Report(-1000000 - way.key, world.bodyTransform, from, trenchFire, PadJet.LampRange(width), PadJet.LampPower * way.shown);
+                if (trench && !bareSite) EngineLights.Report(-1000000 - way.key, world.bodyTransform, from, trenchFire, PadJet.LampRange(width), PadJet.LampPower * way.shown);
             }
         }
 
@@ -752,6 +758,7 @@ namespace RaymarchedPlumeTrails
                 if (nozzle.kind == PlumeKind.Solid)
                     RememberSolidNozzle(nozzle, nozzleKey, capR1, nozR1, Mathf.Max(capR1 * 1.6f, 1.2f), baseD * density, flameRgb * glowK, tilt * spawnOffset);
                 Vector3 airVelocity = AirVelocityAt(vessel, nozzle.part, nozzle.position);
+                if (nozzle.kind != PlumeKind.Solid) capD1 *= PadJet.LeftBehind(Vector3.Dot(airVelocity, nozzleForward), trailNearSurface && SmokeTuning.PadSmoke);
                 // the start radius of a trail from one nozzle is its own, not the 5 m minimum of the group trail: boosters a few metres apart would overlap into one
                 // column from the first metre (the trails still merge as they widen, like the real plumes)
                 float startRadius = Mathf.Max(capR1 * 1.6f, 1.2f);

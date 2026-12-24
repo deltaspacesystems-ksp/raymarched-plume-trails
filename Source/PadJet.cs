@@ -101,6 +101,14 @@ namespace RaymarchedPlumeTrails
             return x * x * (3f - 2f * x);
         }
 
+        // The share of the trail that stays in the air when a rocket flies into its own exhaust (into = its speed along the exhaust, m/s: a landing burn), or stands on it close
+        // to the ground: the jet takes the rest down and it runs out over the ground (THE GROUND, or DustLaw). In full it hid the rocket that lands.
+        public static float LeftBehind(float into, bool nearGround)
+        {
+            float braking = Math.Max(0f, Math.Min((into - 2f) / 10f, 1f)), standing = nearGround ? Math.Max(0f, Math.Min((into + 4f) / 4f, 1f)) : 0f;
+            return 1f - 0.88f * Math.Max(braking, standing);
+        }
+
         public const float FlowPeriod = 0.8f;        // s: how long a pattern of lobes is carried by the jet before a new one takes over (TrailCapsules.shader, FlowingLobes)
 
         // The jet out of an opening sways and pulses. Without it all smoke of a pad that stands still would run along one line: a smooth cone.
