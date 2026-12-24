@@ -27,17 +27,17 @@ Check ($warp.thick -le 1 -and $warp.line -le 1 -and $warp.thick -gt 0.99) 'one l
 foreach ($name in 'Vent', 'Wisp', 'Column', 'Pool') {
     $v = $L::$name(4.5); $last = 1e9; $way = -1; $wide = 0
     Check ($v.DepthAt(0) -eq 0) "$name does not pop up"
-    Check ($v.Tail(0.01) -eq 0 -and $v.Tail($v.every) -eq 0) "$name leaves nothing behind the place it comes out of, and reaches it until the next puff"
-    Check ([math]::Abs($v.Tail($v.every + 2) - 2) -lt 1e-4) "$name ends where the next puff starts"
+    Check ($v.Tail(0.01) -eq 0 -and $v.Tail(2 * $v.every) -eq 0) "$name leaves nothing behind the place it comes out of, and reaches it until the next puff"
+    Check ([math]::Abs($v.Tail(2 * $v.every + 2) - 2) -lt 1e-4) "$name ends where the next puff but one starts"
     foreach ($age in 1, 2, 5, 8, 13, 23) {
         $d = $v.DepthAt($age); Check ($d -le $last -and $d -ge 0) "$name dries up ($age s: $d)"; $last = $d
         Check ($v.Way($age) -ge $way -and $v.RadiusAt($age) -gt $wide) "$name runs on and widens"; $way = $v.Way($age); $wide = $v.RadiusAt($age)
     }
     Check ($v.DepthAt($v.life) -eq 0) "$name is gone at the end of its life"
 }
-# all that a full Starship gives off at once fits into the 256 puffs of ColdVapour (booster and ship, two tanks and four vents each)
+# all that a full Starship gives off at once fits into the 512 puffs of ColdVapour (booster and ship, two tanks and four vents each)
 $count = 0; foreach ($x in @('Vent', 8), @('Wisp', 4), @('Column', 1), @('Pool', $L::Pools)) { $v = $L::($x[0])(4.5); $count += $x[1] * [math]::Ceiling($v.life / $v.every) }
-Check ($count -le 256) "a Starship needs $count puffs"
+Check ($count -le 480) "a Starship needs $count puffs"
 $open = 0; for ($t = 0; $t -lt 600; $t += 0.5) { $o = $L::Open($t, 1); Check ($o -ge 0 -and $o -le 1) 'a vent is between shut and open'; $open += $o / 1200 }
 Check ($open -gt 0.4 -and $open -lt 0.95) "a vent is open for most of the time, not always ($open)"
 if ($failed) { "$failed checks failed"; exit 1 }

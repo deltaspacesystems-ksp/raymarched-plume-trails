@@ -10,7 +10,7 @@ namespace RaymarchedPlumeTrails
 #endif
     public class ColdVapour : MonoBehaviour
     {
-        private const int Most = 256;                // PUFFS in ColdVapour.shader
+        private const int Most = 512;                // PUFFS in ColdVapour.shader
 
         private struct Puff { public CryoLaw.Vapour law; public CelestialBody body; public Vector3d at; public Vector3 jet, wind, path; public float born, dens, drop, seed, air; public Color tint; }      // at, jet, wind, path: in the frame of the body
         private static readonly List<Puff> puffs = new List<Puff>();
@@ -30,13 +30,16 @@ namespace RaymarchedPlumeTrails
             if (density < 0.02f || puffs.Count >= Most) return;
             Quaternion toBody = Quaternion.Inverse(body.bodyTransform.rotation);
             Vector3 up = (from - (Vector3)body.position).normalized;
-            Vector3 wind = Quaternion.AngleAxis(35f, up) * Vector3.Cross(up, body.bodyTransform.up).normalized * (CryoLaw.Wind * air);
+            Vector3 wind = Quaternion.AngleAxis(35f, up) * East(body, up) * (CryoLaw.Wind * air);
             puffs.Add(new Puff
             {
                 law = law, body = body, at = QuaternionD.Inverse(CapsuleTrail.Rot(body)) * ((Vector3d)from - body.position), jet = toBody * direction, wind = toBody * wind, path = toBody * path,
                 born = Time.time, dens = density, drop = Mathf.Max(drop, 0f), seed = Random.value * 8f, air = air, tint = tint
             });
         }
+
+        // along the ground; at a pole there is no east, any way will do
+        internal static Vector3 East(CelestialBody body, Vector3 up) { return Vector3.Cross(up, Mathf.Abs(Vector3.Dot(up, body.bodyTransform.up)) < 0.999f ? body.bodyTransform.up : body.bodyTransform.right).normalized; }
 
         private void Start() { puffs.Clear(); }
 
@@ -64,7 +67,7 @@ namespace RaymarchedPlumeTrails
                 if (i >= puffs.Count) { place[i] = along[i] = seeds[i] = Vector4.zero; continue; }
                 Puff p = puffs[i];
                 float age = now - p.born, radius = p.law.RadiusAt(age);
-                Vector3 front = Drift(p, p.born, age, radius), end = Drift(p, p.born + p.law.every, p.law.Tail(age), radius), half = 0.5f * (front - end);
+                Vector3 front = Drift(p, p.born, age, radius), end = Drift(p, p.born + 2f * p.law.every, p.law.Tail(age), radius), half = 0.5f * (front - end);
                 Quaternion toWorld = p.body.bodyTransform.rotation;
                 Vector3 at = (Vector3)(p.body.position + CapsuleTrail.Rot(p.body) * p.at) + toWorld * (0.5f * (front + end));      // doubles: a planet can be 6000 km wide
                 half = toWorld * (half * p.law.Shorten(half.magnitude) + 0.5f * p.path);

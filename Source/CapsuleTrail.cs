@@ -47,7 +47,7 @@ namespace RaymarchedPlumeTrails
         {
             public bool valid;
             public Vector3 position;
-            public float radius, fade, dens, firm;      // firm: 1 = the crisp edge, toward 0 = blurred (smoke that the wind has pulled apart)
+            public float radius, fade, dens, firm;      // firm: 1 = the crisp edge, toward 0 = blurred (smoke that the wind has pulled apart), PadJet.Whole = no holes
             public float heat;                          // the fire of a flame trench, below 0 (the shader tells it from the hot gas at a nozzle by the sign)
             public float soot;                          // 0 = white smoke, 1 = black: what the engine type leaves, thinning out with age (SootAt)
             public Vector4 motion;
@@ -634,6 +634,7 @@ namespace RaymarchedPlumeTrails
 
         private static float FadeAt(in Node node, float age)
         {
+            if (node.every > 0f) return 1f;      // it thins out instead (PadJet.Thin)
             float life = LifeOf(node);
             // linear from birth: the erosion takes the old, wide smoke apart into billows long before it is gone (held at full to the end it stayed a solid pipe)
             float fade = 1f - Mathf.Clamp01(age / life);
@@ -672,9 +673,9 @@ namespace RaymarchedPlumeTrails
             value.position = (Vector3)(node.rel - anchor + (Vector3d)drift);
             Vector4 apart = Disperse(Mathf.Max(WindRun(age) * (0.45f + node.wind.magnitude) * node.shear / Mathf.Max(2.2f * radius, 1f) - 0.2f, 0f));      // - 0.2: the fresh column stays as it is
             value.radius = radius * WidthK(node.t) * apart.x;
-            value.dens = node.dens * apart.y * PadJet.Thin(node.evaporation, age);
+            value.dens = node.dens * apart.y * (node.every > 0f ? PadJet.Thin(node.evaporation, age, LifeOf(node)) : 1f);
             value.heat = node.fire > 0f ? -PadJet.Heat(node.fire, node.jet.startRadius, node.jet.startRadius + node.jet.Growth(age), age) : 0f;
-            value.firm = apart.z;
+            value.firm = node.every > 0f ? PadJet.Whole : apart.z;
             value.fade = FadeAt(node, age) * apart.w;
             value.soot = SootAt(node, age);
             value.motion = PackMotion(useMotion && node.was > 0f ? node.was / Mathf.Max(radius, 0.01f) : 1f);
@@ -890,7 +891,7 @@ namespace RaymarchedPlumeTrails
                 }
                 // A zero-length capsule shows the first emission as a sphere.
                 geometry.Add(last.position, last.radius, tip, tipRadius,
-                    new Vector4(last.fade, 1f, 1f, 0.5f * (last.firm + 1f)),
+                    new Vector4(last.fade, 1f, 1f, 0.5f * (last.firm + Mathf.Max(last.firm, 1f))),
                     new Vector4(last.heat, -newest.fire, last.dens, h.dens), new Vector4(last.soot, SootAt(newest, 0f), tipRun.x, tipRun.y), last.motion, tipMotion);
                 // The root runs from the nozzle to the emission point, about 100 m at speed: opened over all of it, the smoke showed only far behind the
                 // flame, as a thin point. With a flame it opens within three of its own radii; the glow of the hot gas keeps the whole root.

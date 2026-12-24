@@ -48,7 +48,7 @@ namespace RaymarchedPlumeTrails
             return new CryoLaw.Vapour
             {
                 radius = (0.25f + 0.25f * diceSize) * size + 0.15f, speed = Mix(70f, 45f, thick) * (0.5f + 0.5f * raised) * (0.7f + 0.6f * diceSpeed), mixingLoss = Mix(0.75f, 0f, thick),
-                spread = 0.55f * billow, fall = -0.7f * billow, life = life, dry = 0.6f * life, every = Mix(0.25f, 0.4f, thick), longest = Mix(6f, 1.2f, thick) * size,
+                spread = 0.55f * billow, fall = -0.7f * billow, life = life, dry = 0.6f * life, every = Mix(0.125f, 0.2f, thick), longest = Mix(6f, 1.2f, thick) * size,
                 depth = raised * Mix(0.9f, 3f, thick)
             };
         }
@@ -67,9 +67,9 @@ namespace RaymarchedPlumeTrails
             CryoLaw.Vapour p = new CryoLaw.Vapour
             {
                 radius = (0.3f + 0.25f * diceSize) * size, speed = Math.Min((sea ? 1.5f : 1f) * hit + 2f, 40f) * (0.6f + 0.6f * diceSpeed), mixingLoss = Mix(0.75f, sea ? 0.7f : 0f, thick),
-                spread = 0.3f * thick * (float)Math.Sqrt(size), every = 0.15f, depth = Mix(1.8f, 2.2f, thick)
+                spread = 0.3f * thick * (float)Math.Sqrt(size), every = 0.075f, depth = Mix(1.8f, 2.2f, thick)
             };
-            if (sea) { p.radius *= 0.6f; p.spread = 0.25f; p.every = 0.9f * (float)Math.Sqrt(size / gravity); p.longest = 3f * size; p.depth = 3f; p.settle = 1.2f; p.life = Airborne(p.speed, gravity) + 1.2f; }
+            if (sea) { p.radius *= 0.6f; p.spread = 0.25f; p.every = 0.45f * (float)Math.Sqrt(size / gravity); p.longest = 3f * size; p.depth = 3f; p.settle = 1.2f; p.life = Airborne(p.speed, gravity) + 1.2f; }
             else if (air < Vacuum) { p.mixingLoss = 1f; p.spread = 0.12f * p.speed; p.settle = 30f; p.life = Airborne(p.speed, gravity) + 0.3f; }
             else p.life = 4f + 0.4f * size;
             p.fall = p.settle > 0f ? gravity * p.settle : -0.15f * thick;
@@ -90,7 +90,7 @@ namespace RaymarchedPlumeTrails
             CryoLaw.Vapour p = new CryoLaw.Vapour
             {
                 radius = 0.55f * wheelRadius * (0.7f + 0.6f * diceSize) + 0.1f, speed = thrown, mixingLoss = Mix(0.75f, 0f, thick), spread = thick * (0.4f + 0.06f * Math.Min(speed, 40f)),
-                every = 0.1f, depth = Rolled(speed, air) * Mix(2.6f, 3.2f, thick)
+                every = 0.05f, depth = Rolled(speed, air) * Mix(2.6f, 3.2f, thick)
             };
             if (air < Vacuum) { p.mixingLoss = 1f; p.spread = 0.2f * thrown; p.settle = 30f; p.fall = 30f * gravity; p.life = Airborne(thrown, gravity) + 0.3f; } else { p.fall = -0.1f; p.life = 4f; }
             p.dry = 0.8f * p.life;

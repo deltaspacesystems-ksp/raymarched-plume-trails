@@ -395,7 +395,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 #if !defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
                 return float2(0.0, 0.0);
                 #endif
-                if (_TrLook5.w != 1.0 || _TrLook6.x > 0.0 || _TrLook6.w > 0.5) return float2(0.0, 0.0);
+                if (_TrLook5.w != 1.0 || _TrLook6.x > 0.0 || _TrLook6.w > 0.5 || _TrFlow.x > 0.0) return float2(0.0, 0.0);      // (the smoke of a pad is hardly eroded)
                 return saturate(float2(0.06 + 0.066 * _TrLook.y, 0.06 + 0.221 * _TrLook.y - 0.24 * (_TrLook3.y + _TrLook5.y)));
             }
 
@@ -812,6 +812,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float lobe = (bn - 0.5) * _TrLook3.y * young + (bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof);
                 // a lobe grows out of the body: far out on the rim, where none is left, it was a torn piece on its own, ahead of the cloud that filled in after it
                 if (lobe > 0.0) lobe *= saturate(3.0 * prof);
+                // THE SMOKE OF A PAD IS ONE CLOUD (PadJet.Whole): the noise makes hills and valleys on it, but no hole goes through to its middle
+                float whole = saturate(gFirm - 1.0);
+                lobe = max(lobe, -prof * lerp(1.0, 0.68, whole));
                 float shape = saturate(prof + lobe - 0.06);
                 // the erosion is weaker on a thin young jet (a few metres): the noise is tied to the radius, so a full erosion there broke it into beads
                 // Keep the existing edge erosion, but leave more continuous fog in
@@ -820,7 +823,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float ero = _TrLook.y * lerp(0.3, 1.0, smoothstep(0.0, 11.0, radius));
                 bool softLaw = _TrLook6.w > 0.5;          // the soft density law of build 12 (off = the classic one: the density control is the extinction, a firm edge)
                 if (softLaw) ero *= lerp(1.0, 0.48, interior);
-                ero = lerp(ero * 0.85, ero, gFirm);      // pulled apart by the wind: a wide veil, the noise bites less (else it shrank to separate tufts)
+                ero = lerp(ero * 0.85, ero, min(gFirm, 1.0)) * lerp(1.0, 0.62, whole);      // pulled apart by the wind: a wide veil, the noise bites less (else it shrank to separate tufts)
                 float hd = n * ero + (1.0 - ero);
                 float eroded = hd - (1.0 - shape);
                 noiseProf = eroded;
@@ -830,7 +833,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // the LIGHT feels a softer edge than the eye: with a sharp edge the self-shadow turns binary (full light / full shadow with a crisp border) and the
                 // sunlit lobes read as flat plates torn like paper, most of all looking toward the sun; a soft edge for the light march gives a penumbra
                 float sharpEff = (lite && _TrLook6.z > 0.0) ? min(_TrLook.z, _TrLook6.z) : _TrLook.z;
-                sharpEff = lerp(min(sharpEff, 0.5), sharpEff, gFirm);            // ... and the edge turns hazy
+                sharpEff = lerp(min(sharpEff, 0.5), sharpEff, min(gFirm, 1.0));            // ... and the edge turns hazy
                 // A gradual density ramp lets sight rays cross the wispy edge before
                 // they reach the body of the smoke. High sharpness still keeps detail.
                 float feather = lerp(0.98, 0.60, saturate(sharpEff));

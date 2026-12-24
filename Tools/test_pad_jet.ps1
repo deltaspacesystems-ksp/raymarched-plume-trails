@@ -42,9 +42,12 @@ for ($o = 1; $o -lt 512; $o++) {
     if ((500 - $o) * $every -lt $gone -and $o -le 500) { $left++ }
 }
 Check ($left -lt 50) "100 s of smoke are $left nodes"
-# steam is as thick as smoke at the opening, but soon see-through; the fire burns only in front of the opening
-Check ($P::Thin($P::Evaporation($true), 50) -eq 1 -and $P::Thin($P::Evaporation($false), 0) -eq 1) 'solid smoke does not evaporate, steam starts whole'
-Check ($P::Thin($P::Evaporation($false), 8) -lt 0.2 -and $P::Thin($P::Evaporation($false), $P::Life($false)) -lt 0.02) 'the steam is gone before its nodes are'
+# both thin out down to nothing, the steam sooner; the fire burns only in front of the opening
+foreach ($solid in $true, $false) {
+    $e = $P::Evaporation($solid); $life = $P::Life($solid); $last = 1.01
+    foreach ($x in 0, 0.1, 0.3, 0.6, 0.9, 1) { $d = $P::Thin($e, $x * $life, $life); Check ($d -lt $last) "the smoke of a pad only gets thinner ($x of its life: $d)"; $last = $d }
+    Check ($P::Thin($e, 0, $life) -eq 1 -and $last -eq 0 -and 40 * $P::Thin($e, 0.9 * $life, $life) -lt 0.3) 'whole at first, seen through long before its nodes go, nothing when they do'
+}
 $last = 1.01
 foreach ($r in 2.4, 3.5, 5, 7, 9) { $h = $P::Heat($P::Fire(100, 1, $true), 2.4, $r, 0); Check ($h -lt $last -or $h -eq 0) "the fire dies as the jet widens ($r m: $h)"; $last = $h }
 Check ($last -eq 0 -and $P::Heat(1, 2.4, 2.4, 0) -eq 1) 'full at the opening, out before the jet is four times as wide'
