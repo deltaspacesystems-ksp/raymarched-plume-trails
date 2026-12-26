@@ -7,5 +7,10 @@ namespace RaymarchedPlumeTrails
         [KSPField(isPersistant = true, guiActive = true, guiActiveEditor = true, guiName = "Plume Trails")]
         [UI_Toggle(disabledText = "Off", enabledText = "On", affectSymCounterparts = UI_Scene.All)]
         public bool effects = true;
+
+        // off: this engine keeps its Waterfall flame, the smoke stays
+        [KSPField(isPersistant = true, guiActive = true, guiActiveEditor = true, guiName = "Real flame")]
+        [UI_Toggle(disabledText = "Off", enabledText = "On", affectSymCounterparts = UI_Scene.All)]
+        public bool flame = true;
     }
 }
