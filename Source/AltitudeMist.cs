@@ -198,7 +198,7 @@ namespace RaymarchedPlumeTrails
         private void Collect(Vessel v, Part part, ModuleEngines engine, EnginePlumeProfile prof, PartModule fx, float now)
         {
             if (engine.thrustTransforms == null || engine.atmosphereCurve == null) return;
-            bool live = Blooms(engine, prof);
+            bool live = Blooms(engine, prof) && !EngineFlame.Wants(part, prof);
             float throttle = live ? Mathf.Clamp01(engine.currentThrottle) : 0f;
             for (int ti = 0; ti < engine.thrustTransforms.Count; ti++)
             {

@@ -38,6 +38,8 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 | Setting | Meaning |
 |---------|---------|
 | `ModEnabled` | the master switch: `False` = the mod loads nothing and draws nothing |
+| `RealFlame` | the raymarched flame in place of the Waterfall flame: 0 off (default), 1 the engines with a `bellRadius` (see `RPT_ENGINE`), 2 every kerosene engine |
+| `RealFlameBrightness`, `RealFlameLength` | how bright and how long that flame is (1 = as made) |
 | `TrailOnlySolid` | `True`: only solid boosters leave a trail; `False`: every engine does, by its kind |
 | `NewTrailLife` | how long the smoke stays (s) |
 | `NewTrailMaxRadius` | how wide it grows (m) |
@@ -51,6 +53,7 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 | `PadSmoke` | smoke and steam out of the flame trench of a launch pad, or over the ground where it has none; `False` leaves the pad its own smoke |
 | `GroundDust` | dust off the bare ground of a planet, in the colour of the terrain mesh, or white spray off the sea: under engines (launch sites and buildings get `PadSmoke` instead), behind wheels, under a touchdown, a splash. While it and `HideStockSmoke` are on, the same dust of KerbalFX (ImpactPuffs, RoverDust) is not drawn |
 | `CryoFrost`, `CryoVapour` | rime on the tanks that carry `ModuleRPTCryo`, and the white vapour round them on the ground |
+| `ReentryPlasma`, `ReentryBrightness` | the glowing air of a reentry: bow shock and swirling wake (with Firefly installed the wake alone), and how bright it is. The colours come from Firefly's configs, with or without Firefly: `ATMOFX_BODY` of the planet (`trail_primary`, `trail_secondary`, `trail_tertiary`, `trail_streak`, `shockwave`; `strength_multiplier`, `length_multiplier`, `opacity_multiplier`), `trail_streak` of `ATMOFX_PART` for a heat shield |
 | `EveCloudOcclusion` | EVE's raymarched clouds cover the smoke that is behind them (0 = the smoke is always laid over the clouds) |
 | `WaterfallHandoffWidth` | with Waterfall, the smoke leaves at least this share of the flame's width wide (0 = the nozzle's size) |
 | `TrailSoot<Kind>` | how dark it is where it leaves the engine (0 white .. 1 black) |
@@ -120,6 +123,7 @@ RPT_ENGINE
     exitDiameter = 2.4               // m
     nozzle = bell                    // bell | conical | aerospike
     exitAngle = 12                   // nozzle exit half-angle, degrees
+    bellRadius = 0.6                 // m, radius of the bell in the model before scaling: the engine burns with a real flame; 0 = never
 }
 ```
 

@@ -35,6 +35,21 @@ namespace RaymarchedPlumeTrails
             }
         }
 
+        // Firefly draws the glow round the hull at a reentry: ReentryPlasma then adds the wake alone
+        private static int firefly = -1;
+        public static bool FireflyPresent
+        {
+            get
+            {
+                if (firefly < 0)
+                {
+                    firefly = 0;
+                    foreach (AssemblyLoader.LoadedAssembly la in AssemblyLoader.loadedAssemblies) if (la != null && la.name == "Firefly") { firefly = 1; break; }
+                }
+                return firefly == 1;
+            }
+        }
+
         // GroundBlastFx (Warnix, MIT) draws launch-pad steam, dust, water spray and scorch marks. Its own setting for the steam is "Pad steam"
         // in its window (enablePadSteam in GroundBlastFx/PluginData/Settings.cfg).
         public static bool GroundBlastFxPresent

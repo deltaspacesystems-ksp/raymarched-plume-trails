@@ -74,7 +74,7 @@ namespace RaymarchedPlumeTrails
 
         private Vector3 Place(Tank t, float height) { return new Vector3(0f, Mathf.Lerp(low, high, Mathf.Lerp(t.bottom, t.top, height)), 0f); }
 
-        private static Bounds InPart(Transform root, Renderer r, Bounds mesh)
+        internal static Bounds InPart(Transform root, Renderer r, Bounds mesh)
         {
             Matrix4x4 m = root.worldToLocalMatrix * r.transform.localToWorldMatrix; Bounds b = new Bounds(m.MultiplyPoint3x4(mesh.center), Vector3.zero);
             for (int i = 0; i < 8; i++) b.Encapsulate(m.MultiplyPoint3x4(mesh.center + Vector3.Scale(mesh.extents, new Vector3(i % 2 * 2 - 1, i / 2 % 2 * 2 - 1, i / 4 * 2 - 1))));

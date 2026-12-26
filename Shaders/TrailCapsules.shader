@@ -748,10 +748,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 return advance;
             }
 
+            // the lobes of the smoke of a pad (gFirm 2) are finer than those of a trail that is hundreds of metres wide
+            float LobeFreq() { return lerp(_TrLook.w, max(_TrLook.w, 0.012), saturate(gFirm - 1.0)); }
+
             // the noise, its scale tied to the radius and blended over two octaves (no popping when the plume grows)
             float ErodeNoise(float3 p, float radius, float foot)
             {
-                float f = _TrLook.w * 80.0 / max(radius, 0.2);                 // frequency in 1 / m
+                float f = LobeFreq() * 80.0 / max(radius, 0.2);                 // frequency in 1 / m
                 float lg = log2(f);
                 float lo = exp2(floor(lg));
                 float bl = frac(lg);
@@ -763,14 +766,14 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             {
                 float n = ErodeNoise(p, radius, foot);
                 // the billows: a slow noise moves the edge of the shape by a good part of the radius (big lobes, not only fine grain)
-                float fb = _TrLook.w * 80.0 / max(radius, 0.2) * _TrLook3.z;
+                float fb = LobeFreq() * 80.0 / max(radius, 0.2) * _TrLook3.z;
                 float lgb = log2(fb); float lob = exp2(floor(lgb));
                 float bn = 0.5;
-                [branch] if (_TrLook3.y > 0.0)
+                [branch] if (_TrLook3.y > 0.0 || gFirm > 1.0)
                     bn = lerp(Nz1(p * lob + 7.7, NoiseMip(lob, foot)), Nz1(p * lob * 2.0 + 7.7, NoiseMip(lob * 2.0, foot)), frac(lgb));
                 // the cauliflower: a second, smaller scale of lobes on top of the big ones, stronger toward the rim (the core stays solid)
                 float bn2 = 0.5;
-                [branch] if (!lite && _TrLook5.y > 0.0)
+                [branch] if (!lite && (_TrLook5.y > 0.0 || gFirm > 1.0))
                     bn2 = lerp(Nz1(p * lob * 3.1 + 13.3, NoiseMip(lob * 3.1, foot)), Nz1(p * lob * 6.2 + 13.3, NoiseMip(lob * 6.2, foot)), frac(lgb));
                 return float3(n, bn, bn2);
             }
@@ -809,18 +812,19 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 gLobe = bn2;
                 // young, thin smoke is a smooth column: the lobes grow with the radius (otherwise a thread of radius 5 m is a string of beads)
                 float young = smoothstep(0.0, 18.0, radius);
-                float lobe = (bn - 0.5) * _TrLook3.y * young + (bn2 - 0.5) * _TrLook5.y * young * (1.0 - 0.6 * prof);
+                // the smoke of a pad always has its billows: with a trail set to be smooth it came as two bare balls
+                float whole = saturate(gFirm - 1.0);
+                float lobe = (bn - 0.5) * max(_TrLook3.y, 1.8 * whole) * young + (bn2 - 0.5) * max(_TrLook5.y, 0.4 * whole) * young * (1.0 - 0.6 * prof);
                 // a lobe grows out of the body: far out on the rim, where none is left, it was a torn piece on its own, ahead of the cloud that filled in after it
                 if (lobe > 0.0) lobe *= saturate(3.0 * prof);
                 // THE SMOKE OF A PAD IS ONE CLOUD (PadJet.Whole): the noise makes hills and valleys on it, but no hole goes through to its middle
-                float whole = saturate(gFirm - 1.0);
                 lobe = max(lobe, -prof * lerp(1.0, 0.68, whole));
                 float shape = saturate(prof + lobe - 0.06);
                 // the erosion is weaker on a thin young jet (a few metres): the noise is tied to the radius, so a full erosion there broke it into beads
                 // Keep the existing edge erosion, but leave more continuous fog in
                 // the core. Otherwise the widening smoke exposes the full noise contrast.
                 float interior = smoothstep(0.20, 0.80, prof);
-                float ero = _TrLook.y * lerp(0.3, 1.0, smoothstep(0.0, 11.0, radius));
+                float ero = max(_TrLook.y, 0.8 * whole) * lerp(0.3, 1.0, smoothstep(0.0, 11.0, radius));
                 bool softLaw = _TrLook6.w > 0.5;          // the soft density law of build 12 (off = the classic one: the density control is the extinction, a firm edge)
                 if (softLaw) ero *= lerp(1.0, 0.48, interior);
                 ero = lerp(ero * 0.85, ero, min(gFirm, 1.0)) * lerp(1.0, 0.62, whole);      // pulled apart by the wind: a wide veil, the noise bites less (else it shrank to separate tufts)

@@ -257,7 +257,8 @@ namespace RaymarchedPlumeTrails
 
                 // the flame Waterfall draws for this engine (re-measured 5x a second: it follows the throttle)
                 float flameL = 0f, flameW = 0f;
-                if (SmokeTuning.WaterfallIntegration && c.fx[ei] != null && engine.thrustTransforms.Count > 0 && engine.thrustTransforms[0] != null)
+                bool real = engine.thrustTransforms.Count > 0 && EngineFlame.Size(engine.thrustTransforms[0], out flameL, out flameW);      // ours is on screen, not Waterfall's
+                if (!real && SmokeTuning.WaterfallIntegration && c.fx[ei] != null && engine.thrustTransforms.Count > 0 && engine.thrustTransforms[0] != null)
                 {
                     if (Time.time - c.fTime[ei] > 0.2f)
                     {

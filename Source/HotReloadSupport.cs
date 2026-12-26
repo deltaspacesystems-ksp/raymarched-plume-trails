@@ -60,8 +60,18 @@ namespace RaymarchedPlumeTrails
             if (shutdown == null) { Say("DLL reload FAILED: the running DLL cannot shut itself down - restart the game"); return; }
             shutdown.Invoke(null, null);
             StartModules();
+            Step("test link", StartTestLink);
             object[] build = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
             Say("DLL reloaded" + (build.Length > 0 ? ", " + ((AssemblyInformationalVersionAttribute)build[0]).InformationalVersion : ""));
+        }
+
+        // The link for test builds (GameData/AstraDeltaLink), copied in while the game ran: the game itself would only load it at its next start.
+        private static void StartTestLink()
+        {
+            string dll = Path.Combine(KSPUtil.ApplicationRootPath, "GameData/AstraDeltaLink/AstraDeltaLink.dll");
+            if (!File.Exists(dll)) return;
+            foreach (Assembly a in AppDomain.CurrentDomain.GetAssemblies()) if (a.GetName().Name == "AstraDeltaLink") return;      // runs already
+            new GameObject("AstraDeltaLink").AddComponent(Assembly.Load(File.ReadAllBytes(dll)).GetType("AstraDeltaLink.Link", true));
         }
 
         // runs in the OLD DLL: everything it put into the game is taken out again

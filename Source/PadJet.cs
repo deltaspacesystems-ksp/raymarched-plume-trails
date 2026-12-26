@@ -8,7 +8,8 @@ namespace RaymarchedPlumeTrails
     {
         public const float Spread = 0.12f;           // metres of radius per metre of way: a free jet of exhaust
         public const float HotDensity = 0.6f;        // kg/m3: exhaust mixed with steam and air
-        public const float Kept = 0.12f;             // the share of the momentum left after the turn in the trench. Set by eye, not measured
+        public const float Kept = 0.5f;              // the share of the momentum left after the turn in the trench. Set by eye, not measured (at 0.12 the smoke crept out)
+        public const float Mixing = 0.4f;            // TrailJet.mixingLoss out of an opening: a narrower jet that shoots out before it swells into a ball
         public const float LeastSpeed = 6f;          // m/s: slower than this nothing is blown out of an opening
 
         public static float JetRadius(float nozzleRadius, float height) { return nozzleRadius + Spread * Math.Max(height, 0f); }

@@ -84,6 +84,7 @@ namespace RaymarchedPlumeTrails
             block.SetVector("_VapourSun", ScattererSun.TintAt(middle) * day);
             block.SetVector("_VapourSky", new Color(0.20f, 0.25f, 0.32f) * (day * Mathf.Lerp(0.15f, 1f, Mathf.Sqrt(puffs[0].air))) + new Color(0.012f, 0.014f, 0.02f));
             EngineLights.FillSmokeLamps(lampAt, lampColour, QuaternionD.identity, Vector3d.zero, Vector3d.zero, SmokeTuning.NewTrailEngineLight);
+            for (int i = 0; i < lampColour.Length; i++) lampColour[i] *= Mathf.Lerp(1f, 0.2f, day);      // next to the sun a flame lights little, as in the trail
             block.SetVectorArray("_VapourLamp", lampAt); block.SetVectorArray("_VapourLampCol", lampColour);
             mr.SetPropertyBlock(block);
         }

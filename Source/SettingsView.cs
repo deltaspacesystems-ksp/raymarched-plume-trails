@@ -15,8 +15,8 @@ namespace RaymarchedPlumeTrails
     // Names in the Slider / Tog / Choice calls are checked against SmokeTuning by Tools/config_check.ps1 (and at run time: an unknown name is logged once and skipped).
     internal static class SettingsView
     {
-        public static readonly string[] TabNames = { "Trail", "Engine types", "Engines", "Sky & light", "Effects", "Quality", "Developer" };
-        private const int Trail = 0, Kinds = 1, Engines = 2, Sky = 3, Effects = 4, Quality = 5, Developer = 6;
+        public static readonly string[] TabNames = { "Trail", "Engine types", "Engines", "Sky & light", "Effects", "Cool things", "Quality", "Developer" };
+        private const int Trail = 0, Kinds = 1, Engines = 2, Sky = 3, Effects = 4, Cool = 5, Quality = 6, Developer = 7;
 
         public static int Tab;
         public static string Search = "";
@@ -377,9 +377,16 @@ namespace RaymarchedPlumeTrails
             Slider("ScattererTintStrength", "Strength of that tint", "How much of that colour the smoke takes.", 0f, 1f, "", true);
         }
 
+        public static readonly string[] RealFlameNames = { "Off", "Listed engines", "All kerosene engines" };
+
         private static void DrawEffects()
         {
-            Sec(Effects, "Physical plumes");
+            Sec(Cool, "Real flames");
+            Choice("RealFlame", "Real flames", "A flame of glowing soot for the whole engine cluster, that swells and fades as the air thins. Replaces the Waterfall flame. Listed = the engines set up for it in Engines/real_flames.cfg.", RealFlameNames);
+            Slider("RealFlameBrightness", "Brightness", "How bright the flame is.", 0.2f, 3f, " x", true);
+            Slider("RealFlameLength", "Length", "Scales the length of the flame.", 0.4f, 2.5f, " x", true);
+
+            Sec(Cool, "Physical plumes");
             Tog("PhysicalPlumes", "Physical flames (experimental)", "Flames with shock diamonds, a core and afterburning, computed from the engine's own numbers. Replaces the Waterfall flame while drawn.");
             Tog("PlumeFromWaterfall", "Size and colours from Waterfall", "Takes the size and the colours from the Waterfall flame of the engine.", true);
             Tog("PlumeHideWaterfall", "Switch off Waterfall's flame", "While the physical flame is drawn, Waterfall's flame is hidden.", true);
@@ -397,7 +404,11 @@ namespace RaymarchedPlumeTrails
             Tog("CryoFrost", "Rime on cold tanks", "White rime on Starship's tanks, as high as the oxygen and the methane stand. It grows on the ground and falls off in flight.");
             Tog("CryoVapour", "Cold vapour", "White vapour out of the vents, down the tanks and under the engines while the fuelled rocket stands on the ground.");
 
-            Sec(Effects, "Engine mist");
+            Sec(Cool, "Reentry");
+            Tog("ReentryPlasma", "Glowing air at reentry", "A bow shock in front of the vessel and a long swirling wake behind it, from a small simulation of the flow. With Firefly installed only the wake is drawn.");
+            Slider("ReentryBrightness", "Reentry brightness", "How bright the glowing air is.", 0.1f, 3f, " x", true);
+
+            Sec(Cool, "Engine mist");
             Tog("AltitudeMist", "Mist of liquid engines at altitude", "In thin air and in vacuum a liquid engine blooms into a wide, thin mist behind its flame. Solid boosters have none.");
             Slider("AltitudeMistAmount", "Mist density", "How thick that mist is.", 0f, 3f, "", true);
             Slider("AltitudeMistBrightness", "Mist brightness", "How brightly the sun, the planet and the flame light it.", 0f, 3f, " x", true);
@@ -434,7 +445,7 @@ namespace RaymarchedPlumeTrails
 
             Sec(Quality, "Cost of the picture");
             Slider("NewTrailLod", "Detail far away", "Level of detail far from the camera: 0 = off, 1 = default, more = coarser (faster).", 0f, 4f);
-            Slider("NewTrailNoiseMip", "Noise filtering", "The noise is filtered to the step of the ray. 0 = off, 0.1 = default, more = softer.", 0f, 2f);
+            Slider("NewTrailNoiseMip", "Noise filtering", "The noise is filtered to the step of the ray. 0 = off, 0.25 = default, more = softer.", 0f, 2f);
             Tog("NewTrailShadowMap", "Shadow maps", "The shadows of the trail come from maps rendered from the sun. Off: a ray to the sun for every pixel (slow).");
             Tog("NewTrailLightEverySample", "Own light for every sample", "Off: the light is reused between samples (faster, but see-through smoke looks flat).");
         }

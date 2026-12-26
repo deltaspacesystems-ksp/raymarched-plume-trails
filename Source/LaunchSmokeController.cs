@@ -433,7 +433,7 @@ namespace RaymarchedPlumeTrails
                     CapsuleTrail.TrailMotion motion = default(CapsuleTrail.TrailMotion);
                     motion.direction = outward + Vector3.Cross(up, outward) * side + up * rise;
                     motion.turned = frame.TransformDirection(pad.turned[i]); motion.turnAt = pad.turnAt[i];
-                    motion.jet = TrailJet.Make(pad.exitRadius, speed * pulse, 0f, air);
+                    motion.jet = TrailJet.Make(pad.exitRadius, speed * pulse, 0f, air); motion.jet.mixingLoss = PadJet.Mixing;
                     motion.push = 1f;
                     motion.life = PadJet.Life(thick); motion.lift = PadJet.Lift(thick); motion.every = PadJet.Interval(exits);
                     motion.evaporation = PadJet.Evaporation(thick); motion.fire = PadJet.Fire(speed, share, thick);
@@ -515,7 +515,7 @@ namespace RaymarchedPlumeTrails
                 CapsuleTrail.TrailMotion motion = default(CapsuleTrail.TrailMotion);
                 motion.direction = way.direction.normalized + Vector3.Cross(up, way.direction.normalized) * (trench ? 0.3f * side : side);
                 motion.turned = way.turned; motion.turnAt = way.turnAt;
-                motion.jet = TrailJet.Make(width, speed * pulse, 0f, air); if (!trench) motion.jet.mixingLoss = PadJet.GroundMixing;
+                motion.jet = TrailJet.Make(width, speed * pulse, 0f, air); motion.jet.mixingLoss = trench ? PadJet.Mixing : PadJet.GroundMixing;
                 motion.push = 1f;
                 motion.life = PadJet.Life(thick); motion.lift = trench ? PadJet.Lift(thick) : PadJet.GroundLift(thick); motion.evaporation = PadJet.Evaporation(thick);
                 motion.every = trench ? PadJet.Interval(flow.Ways.Count) : PadJet.GroundInterval; motion.fire = fire;
