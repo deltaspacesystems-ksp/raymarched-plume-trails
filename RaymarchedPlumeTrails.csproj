@@ -16,8 +16,9 @@
     <Product>Raymarched Plume Trails</Product>
     <Company>xyzcnc</Company>
     <Authors>xyzcnc</Authors>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <Copyright>Copyright (c) 2026 xyzcnc</Copyright>
-    <Description>Volumetric raymarched rocket smoke trails and exhaust plumes for Kerbal Space Program 1.12.x. Author: xyzcnc. License: CC BY-NC-SA 4.0. Source: https://github.com/deltaspacesystems-ksp/raymarched-plume-trails. Optional integrations (reflection only, nothing is required): Waterfall, Avalanche Plumes, Scatterer, EVE, FAR. Needs the matching asset bundle in GameData/RaymarchedPlumeTrails/Bundles.</Description>
+    <Description>Volumetric raymarched rocket smoke trails and exhaust plumes for Kerbal Space Program 1.12.x. Author: xyzcnc. License: GPL-3.0-only. Source: https://github.com/deltaspacesystems-ksp/raymarched-plume-trails. Optional integrations (reflection only, nothing is required): Waterfall, Avalanche Plumes, Scatterer, EVE, FAR. Needs the matching asset bundle in GameData/RaymarchedPlumeTrails/Bundles.</Description>
     <Deterministic>false</Deterministic>
     <BuildDate>$([System.DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm'))</BuildDate>
     <InformationalVersion>$(Version)+build $(BuildDate) UTC</InformationalVersion>
@@ -36,7 +37,7 @@
            </PropertyGroup>  <ItemGroup>
     <AssemblyMetadata Include="BuildDate" Value="$(BuildDate) UTC" />
     <AssemblyMetadata Include="KSPVersion" Value="1.12.5" />
-    <AssemblyMetadata Include="License" Value="CC BY-NC-SA 4.0" />
+    <AssemblyMetadata Include="License" Value="GPL-3.0-only" />
   </ItemGroup>
 
 </Project> -->
