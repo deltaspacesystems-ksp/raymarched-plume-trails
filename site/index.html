@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Raymarched Plume Trails · Kerbal Space Program</title>
+<meta name="description" content="Volumetric rocket smoke for Kerbal Space Program on Windows. Download RPT, set up your first launch and adjust trail lighting and quality.">
+<meta name="theme-color" content="#0d1117">
+<link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+<a class="skip" href="#installation">Skip to installation</a>
+<nav aria-label="Project">
+  <div>
+    <a class="brand" href="#top"><span aria-hidden="true">✦</span> RPT</a>
+    <a href="#from-ignition-to-burnout">Flight phases</a>
+    <a href="#installation">Install</a>
+    <a href="#help-and-development">Help</a>
+    <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails">GitHub ↗</a>
+  </div>
+</nav>
+<header>
+  <div class="eyebrow">Kerbal Space Program</div>
+  <h1>Raymarched Plume Trails</h1>
+  <div class="comet" aria-hidden="true">✦</div>
+  <p>Volumetric rocket smoke, from ignition to burnout</p>
+</header>
+<main>
+
+
+
+
+<p align="center">
+  Sunlit smoke columns, wind-driven trails and glowing exhaust for <strong>Kerbal Space Program</strong>.
+</p>
+
+<p align="center">
+  <a href="#credits-and-licence"><img src="assets/badges.png" width="502" alt="Release 2.0.1 · KSP 1.12.5 · Windows · Source under GPL v3"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases/latest"><strong>Download</strong></a> &nbsp;·&nbsp;
+  <a href="https://spacedock.info/mod/4618">SpaceDock</a> &nbsp;·&nbsp;
+  <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/issues">Issues</a> &nbsp;·&nbsp;
+  <a href="https://discord.gg/mrWnhRyV3u">Discord</a>
+  <br><br>
+  <a href="#installation">Installation</a> &nbsp;·&nbsp;
+  <a href="#tune-the-flight">Settings</a> &nbsp;·&nbsp;
+  <a href="#optional-companions">Compatibility</a> &nbsp;·&nbsp;
+  <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/blob/main/Docs/modding.md">Modding guide</a> &nbsp;·&nbsp;
+  <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/blob/main/Docs/changelog_2.0.1.md">Changelog</a>
+</p>
+
+<h2 id="in-development">In development</h2>
+<p>The new <strong>Pad Smoke</strong> model lets exhaust spread and rise in overlapping clouds as it leaves the launch pad. Smoke drawing order once again follows the cloud settings. These changes are still being tested and are separate from the 2.0.1 download.</p>
+<h2 id="whats-new-in-201">What's new in 2.0.1</h2>
+<ul>
+<li><strong>Smoke rendering</strong> · The shader bundle now ships uncompressed to address a loading error on KSP Retooled.</li>
+<li><strong>Cloud layers</strong> · The option to draw smoke before the clouds now takes priority over “Draw the smoke last”.</li>
+<li><strong>Hovering</strong> · A bend in the trail stays curved as the rocket tilts.</li>
+</ul>
+<h2 id="from-ignition-to-burnout">From ignition to burnout</h2>
+<p>RPT draws smoke as a three-dimensional volume on the GPU. Sunlight, skylight and engine glow give each billow a bright face and a shaded interior.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Flight phase</th>
+<th>What changes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Ignition</strong></td>
+<td>Each solid booster starts a trail at its own nozzle. Engine light illuminates the smoke at night.</td>
+</tr>
+<tr>
+<td><strong>Ascent</strong></td>
+<td>The exhaust slows in the air. Trails widen, merge and cast a shadow on the ground. Smoke thins with altitude and stops forming at 25 km by default.</td>
+</tr>
+<tr>
+<td><strong>Burnout</strong></td>
+<td>Spent boosters give off a faint wisp. The column they leave behind keeps spreading and drifting through layers of wind.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="installation">Installation</h2>
+<ol>
+<li>Download the mod ZIP from <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases/latest">GitHub Releases</a> or <a href="https://spacedock.info/mod/4618">SpaceDock</a>.</li>
+<li>Merge its <code>GameData</code> folder into your KSP directory. Check that you have <code>GameData/RaymarchedPlumeTrails</code> directly under the game folder.</li>
+<li>Launch a craft with solid boosters. Open the <strong>RPT toolbar icon</strong> in flight to adjust the effect.</li>
+</ol>
+<p><strong>Upgrading?</strong> Keep <code>GameData/RaymarchedPlumeTrails/PluginData</code> for your settings. Remove the other files from the old installation before copying the new ones. Remove the legacy <code>VolumetricContrails</code> folder if present.</p>
+<p>The mod checks GitHub at startup and asks before updating. To disable the check, set <code>CheckForUpdates = False</code> in <code>PluginData/update.cfg</code>.</p>
+<h2 id="tune-the-flight">Tune the flight</h2>
+<ul>
+<li><strong>Smoke sources</strong> · Solid boosters produce trails by default. Turn off the solid-only filter for kerolox, hydrolox and methalox.</li>
+<li><strong>Rendering</strong> · Choose a preset in Simple view. Advanced view gives you temporal upscaling, automatic quality and controls for the altitude cutoff.</li>
+<li><strong>Flames</strong> · Physical Plumes adds experimental shock diamonds. Real Flames renders glowing soot across a whole engine cluster. Both are off by default.</li>
+<li><strong>Lighting</strong> · Try a launch at dusk to see the changing sky colour and the heat haze above the nozzle.</li>
+</ul>
+<h3 id="optional-companions">Optional companions</h3>
+<p>RPT runs on Windows with KSP 1.12.x alone. The following integrations are optional.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Mod</th>
+<th>Integration</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Waterfall + Avalanche Plumes</td>
+<td>Continue a flame into smoke. RPT hides Avalanche's particle smoke where its trail takes over.</td>
+</tr>
+<tr>
+<td>SmokeScreen</td>
+<td>Required by Avalanche Plumes.</td>
+</tr>
+<tr>
+<td>Scatterer + EVE</td>
+<td>Match atmospheric lighting and integrate with cloud layers.</td>
+</tr>
+<tr>
+<td>ModuleManager</td>
+<td>Used by companion mods. Install separately when required.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="help-and-development">Help and development</h2>
+<p>For a broken trail, press <strong><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>T</kbd></strong> in flight to save a trail dump and screenshot. Include your zipped <code>KSP.log</code>, craft, camera angle, quality preset and a screenshot with the settings window open in <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/issues">a GitHub issue</a> or on <a href="https://discord.gg/mrWnhRyV3u">Discord</a>.</p>
+<p><a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/blob/main/Docs/modding.md">Modding guide</a> · <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/blob/main/Docs/changelog_2.0.0.md">2.0 overhaul</a> · <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/blob/main/Docs/changelog_2.0.1.md">2.0.1 fixes</a> · <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/blob/main/Tools/page_art.py">Generate the artwork</a></p>
+<h2 id="credits-and-licence">Credits and licence</h2>
+<p>Mod icon by Kyle Kerman (Discord <code>chez_tasty_26158</code>). The nebula banner is generated locally with Python.</p>
+<p>The project source code and shaders are licensed under the <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/blob/main/LICENSE">GNU General Public License, version 3 only</a> (<code>GPL-3.0-only</code>). See <a href="https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/blob/main/NOTICE.md">licensing notes</a> for the mod icon and earlier releases.</p>
+</main>
+<footer><span>Raymarched Plume Trails</span><a href="#top">Back to top ↑</a></footer>
+</body>
+</html>
