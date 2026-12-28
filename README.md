@@ -71,8 +71,6 @@ For a broken looking trail, press **Ctrl+Shift+T** in flight: it saves a dump of
 
 ## About
 
-KSA inspired me to make this mod. AI assisted, learning C# on it, and I made it for fun!
-
 Icon by Kyle Kerman (Discord: chez_tasty_26158), a veeeeeery peak one.
 
 ## Licence
