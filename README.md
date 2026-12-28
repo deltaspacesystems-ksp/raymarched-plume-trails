@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="#credits-and-licence"><img src="site/assets/badges.png" width="502" alt="Release 2.0.1 · KSP 1.12.5 · Windows · Source under GPL v3"></a>
+  <a href="#credits-and-licence"><img src="site/assets/badges.png" width="667" alt="Release 2.0.1 · KSP 1.12.5 · Windows · Source under GPL v3 · Created 18 June 2026"></a>
 </p>
 
 <p align="center">
