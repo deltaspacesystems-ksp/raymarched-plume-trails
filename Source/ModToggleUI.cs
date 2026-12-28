@@ -489,6 +489,7 @@ namespace RaymarchedPlumeTrails
 
             Head("Engine effects");
             SmokeTuning.HeatHaze = STog(SmokeTuning.HeatHaze, "Heat haze", "The air behind the nozzle shimmers.");
+            SmokeTuning.RealFlame = SChoice("Real flames", SmokeTuning.RealFlame, SettingsView.RealFlameNames, "A raymarched flame for the whole engine cluster in place of the Waterfall flame. Each engine also has a switch in its right-click menu.");
             SmokeTuning.PhysicalPlumes = STog(SmokeTuning.PhysicalPlumes, "Physical flames (experimental)", "Flames with shock diamonds computed from the engine; replaces the Waterfall flame while drawn.");
             GUI.enabled = true;
 

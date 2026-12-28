@@ -55,6 +55,10 @@ namespace RaymarchedPlumeTrails
         // level) at which 63% of the contrast is gone. The haze thins with the air density at the camera.
         public static float AerialStrength = 0.6f;
         public static float AerialDistance = 14000f;
+        // Real flames (EngineFlame): one raymarched flame for every group of engines, in place of the Waterfall flame
+        public static int RealFlame = 0;                  // 0 off (Waterfall draws the flame), 1 the engines with a bellRadius in their RPT_ENGINE node, 2 every kerosene engine
+        public static float RealFlameBrightness = 1f;
+        public static float RealFlameLength = 1f;
         // Physical plumes: the free jet of each burning nozzle (shock cells, Mach disk, core, afterburning), drawn volumetrically
         public static bool PhysicalPlumes = false;        // off by default: Waterfall draws the flame; switch on to replace it with the physical plume
         public static float PlumeExposure = 2.5f;

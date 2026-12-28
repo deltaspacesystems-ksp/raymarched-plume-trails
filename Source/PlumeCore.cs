@@ -111,7 +111,7 @@ namespace RaymarchedPlumeTrails
                 if (v == null || v.packed) continue;
                 EngineClusterUtils.EnumerateEngines(v, (part, engine, prof, fx) =>
                 {
-                    if (!engine.EngineIgnited || engine.currentThrottle < 0.01f || prof == null || !prof.enabled || prof.kind == PlumeKind.None) return;
+                    if (!engine.EngineIgnited || engine.currentThrottle < 0.01f || prof == null || !prof.enabled || prof.kind == PlumeKind.None || EngineFlame.Wants(part, prof)) return;
                     if (engine.thrustTransforms == null || engine.thrustTransforms.Count == 0) return;
                     int n = engine.thrustTransforms.Count;
                     for (int ti = 0; ti < n; ti++)

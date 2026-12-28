@@ -377,8 +377,15 @@ namespace RaymarchedPlumeTrails
             Slider("ScattererTintStrength", "Strength of that tint", "How much of that colour the smoke takes.", 0f, 1f, "", true);
         }
 
+        public static readonly string[] RealFlameNames = { "Off", "Listed engines", "All kerosene engines" };
+
         private static void DrawEffects()
         {
+            Sec(Effects, "Real flames");
+            Choice("RealFlame", "Real flames", "A flame of glowing soot for the whole engine cluster, that swells and fades as the air thins. Replaces the Waterfall flame. Listed = the engines set up for it in Engines/real_flames.cfg.", RealFlameNames);
+            Slider("RealFlameBrightness", "Brightness", "How bright the flame is.", 0.2f, 3f, " x", true);
+            Slider("RealFlameLength", "Length", "Scales the length of the flame.", 0.4f, 2.5f, " x", true);
+
             Sec(Effects, "Physical plumes");
             Tog("PhysicalPlumes", "Physical flames (experimental)", "Flames with shock diamonds, a core and afterburning, computed from the engine's own numbers. Replaces the Waterfall flame while drawn.");
             Tog("PlumeFromWaterfall", "Size and colours from Waterfall", "Takes the size and the colours from the Waterfall flame of the engine.", true);

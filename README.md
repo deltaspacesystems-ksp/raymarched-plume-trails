@@ -38,6 +38,7 @@ Volumetric rocket smoke for KSP. Not particles: every trail is raymarched on the
 - In-game window (toolbar icon in flight) with a Simple and an Advanced view.
 - Quality presets, temporal upscaling, and optional automatic quality to hold your frame rate.
 - Experimental physical plumes with shock diamonds (off by default).
+- Real flames: one raymarched flame of glowing soot for a whole engine cluster, that swells and fades as the air thins (off by default).
 
 ## Installation
 

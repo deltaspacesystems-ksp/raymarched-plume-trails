@@ -11,6 +11,7 @@ namespace RaymarchedPlumeTrails
         public static Shader HeatHazeShader;
         public static Shader AltitudeMistShader;
         public static Shader PlumeCoreShader;
+        public static Shader EngineFlameShader;
         public static Shader CryoFrostShader, ColdVapourShader, IceFallShader;
         public static ComputeShader SmokeVolumeSplatCompute;
         public static RenderTexture NoiseTexture;
@@ -138,6 +139,7 @@ namespace RaymarchedPlumeTrails
             // the composite shader has no material of its own, so it is loaded directly
             ShaderCache.SmokeCompositeShader = Load<Shader>(bundle, SmokeCompositeShaderAssetName, "no smoke at all");
             ShaderCache.PlumeCoreShader = Load<Shader>(bundle, "PlumeCore", "no physical plumes");
+            ShaderCache.EngineFlameShader = Load<Shader>(bundle, "EngineFlame", "no real flames");
             CapsuleTrail.TrailShader = Load<Shader>(bundle, "TrailCapsules", "no smoke trails");
             ShaderCache.AltitudeMistShader = Load<Shader>(bundle, "AltitudeMist", "no engine mist");
             ShaderCache.HeatHazeShader = Load<Shader>(bundle, "HeatHaze", "no heat haze");
@@ -192,8 +194,8 @@ namespace RaymarchedPlumeTrails
             if (bundle == null) return "FAILED: the bundle could not be loaded (half written?), the old shaders stay";
             try
             {
-                string[] names = { SmokeCompositeShaderAssetName, "PlumeCore", "TrailCapsules", "HeatHaze", "AltitudeMist", "CryoFrost", "ColdVapour", "IceFall" };
-                Shader[] old = { ShaderCache.SmokeCompositeShader, ShaderCache.PlumeCoreShader, CapsuleTrail.TrailShader, ShaderCache.HeatHazeShader, ShaderCache.AltitudeMistShader, ShaderCache.CryoFrostShader, ShaderCache.ColdVapourShader, ShaderCache.IceFallShader };
+                string[] names = { SmokeCompositeShaderAssetName, "PlumeCore", "TrailCapsules", "HeatHaze", "AltitudeMist", "CryoFrost", "ColdVapour", "IceFall", "EngineFlame" };
+                Shader[] old = { ShaderCache.SmokeCompositeShader, ShaderCache.PlumeCoreShader, CapsuleTrail.TrailShader, ShaderCache.HeatHazeShader, ShaderCache.AltitudeMistShader, ShaderCache.CryoFrostShader, ShaderCache.ColdVapourShader, ShaderCache.IceFallShader, ShaderCache.EngineFlameShader };
                 Shader[] fresh = new Shader[names.Length];
                 for (int i = 0; i < names.Length; i++)
                 {
@@ -221,6 +223,7 @@ namespace RaymarchedPlumeTrails
                 ShaderCache.CryoFrostShader = fresh[5];
                 ShaderCache.ColdVapourShader = fresh[6];
                 ShaderCache.IceFallShader = fresh[7];
+                ShaderCache.EngineFlameShader = fresh[8];
 
                 RenderTexture oldNoise = ShaderCache.NoiseTexture, oldWorley = ShaderCache.WorleyTexture;
                 ShaderCache.SmokeVolumeSplatCompute = compute;
