@@ -38,8 +38,6 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 | Setting | Meaning |
 |---------|---------|
 | `ModEnabled` | the master switch: `False` = the mod loads nothing and draws nothing |
-| `RealFlame` | the raymarched flame in place of the Waterfall flame: 0 off (default), 1 the engines with a `bellRadius` (see `RPT_ENGINE`), 2 every kerosene engine |
-| `RealFlameBrightness`, `RealFlameLength` | how bright and how long that flame is (1 = as made) |
 | `TrailOnlySolid` | `True`: only solid boosters leave a trail; `False`: every engine does, by its kind |
 | `NewTrailLife` | how long the smoke stays (s) |
 | `NewTrailMaxRadius` | how wide it grows (m) |
@@ -50,9 +48,6 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 | `TrailSize<Kind>` | how large the trail of a kind starts |
 | `TrailSpread<Kind>` | how wide it grows, relative to a solid motor |
 | `TrailLife<Kind>` | how long it stays, relative to a solid motor |
-| `PadSmoke` | smoke and steam out of the flame trench of a launch pad, or over the ground where it has none; `False` leaves the pad its own smoke |
-| `GroundDust` | dust off the bare ground of a planet, in the colour of the terrain mesh, or white spray off the sea: under engines (launch sites and buildings get `PadSmoke` instead), behind wheels, under a touchdown, a splash. While it and `HideStockSmoke` are on, the same dust of KerbalFX (ImpactPuffs, RoverDust) is not drawn |
-| `CryoFrost`, `CryoVapour` | rime on the tanks that carry `ModuleRPTCryo`, and the white vapour round them on the ground |
 | `ReentryPlasma`, `ReentryBrightness` | the glowing air of a reentry: bow shock and swirling wake (with Firefly installed the wake alone), and how bright it is. The colours come from Firefly's configs, with or without Firefly: `ATMOFX_BODY` of the planet (`trail_primary`, `trail_secondary`, `trail_tertiary`, `trail_streak`, `shockwave`; `strength_multiplier`, `length_multiplier`, `opacity_multiplier`), `trail_streak` of `ATMOFX_PART` for a heat shield |
 | `EveCloudOcclusion` | EVE's raymarched clouds cover the smoke that is behind them (0 = the smoke is always laid over the clouds) |
 | `WaterfallHandoffWidth` | with Waterfall, the smoke leaves at least this share of the flame's width wide (0 = the nozzle's size) |
@@ -60,42 +55,6 @@ Settings are the public `float`, `int` and `bool` fields of `SmokeTuning`; `True
 | `TrailSootTime`, `TrailSootDarkness` | how fast the soot thins out (s), and how dark full soot is |
 
 `<Kind>` is `Solid`, `Kerolox`, `Hydrolox`, `Methalox`, `Hypergolic` or `Nuclear`.
-
-### Launch pads
-
-The trench is read from the pad itself: the emitters of the stock pads, or the module `PadSmoke` of a Kerbal Konstructs static (`smokeReceiverName` = the hole in
-the deck, `smokeEmittersNames` = the emitters, one direction for every opening). A receiver that lies on the floor of a trench open to the sky, with a collider over it level
-with the deck, gets smoke along the whole trench (LC-39A of Katniss's Cape Canaveral).
-
-Any other pad needs no setup: the smoke finds its own way along the **colliders** of the site. It runs through trenches and under decks, turns at walls, climbs up
-at a blind end or a flame wall, and spreads evenly where nothing is in its way. So give a trench hollow colliders, not one box over the whole pad; posts and railings
-do not matter. Tested on the models of Pathfinder Ground Systems and
-Starship Launch Expansion.
-`KSP.log` names what was found (search for `[PlumeTrails] flame trench`).
-
-## `ModuleRPTCryo`: rime and cold vapour on a tank
-
-`Patches/cryo.cfg` gives this module to the tanks of the Starship Expansion Project and to the storage tank of Starship Launch Expansion. Any other tank can have it:
-
-```
-@PART[myTank]:NEEDS[RaymarchedPlumeTrails]
-{
-    MODULE
-    {
-        name = ModuleRPTCryo
-        tanks = Oxidizer|LqdOxygen 0 0.6; LqdHydrogen 0.6 1   // resource, bottom, top; up to 4 tanks; a|b = whichever it holds. 0 = attach node "bottom", 1 = attach node "top"
-        vents = VentTransform                        // optional: transforms the vapour leaves by (forward = outwards); of more than four, the four farthest apart; without it one at the top of every tank
-        bare = heatshield|tiles                      // optional: regular expression, meshes (or their parents) that get no rime
-        radius = 0                                   // optional: of the tank (m); 0 = measured
-        rime = true                                  // optional: false = only the vapour, no ice
-    }
-}
-```
-
-The rime reaches as high as each resource stands in its tank, grows on the ground in moist air, half of it falls off in plates when the engines light, and the rest goes in
-flight. The vapour shows while the rocket stands on the ground with its engines off; once the tanks are more than half full a cloud also pools
-under the engines that stand below them.
-KerbalFrost draws its own ice on every cold tank: list your parts in its `excludedParts`, as `cryo.cfg` does, or give them the vapour alone (`rime = false`).
 
 ## `RPT_ENGINE`: one engine, or a kind of engines
 
@@ -118,12 +77,6 @@ RPT_ENGINE
     visibility = 1                   // extra x on the kind's visibility
     waterFrac = 0.28                 // H2O mass fraction of the exhaust (0..1)
     dilution = 45                    // how far the plume is diluted by air and still seen
-    chamberPressure = 20             // MPa
-    expansionRatio = 69              // nozzle exit area / throat area
-    exitDiameter = 2.4               // m
-    nozzle = bell                    // bell | conical | aerospike
-    exitAngle = 12                   // nozzle exit half-angle, degrees
-    bellRadius = 0.6                 // m, radius of the bell in the model before scaling: the engine burns with a real flame; 0 = never
 }
 ```
 

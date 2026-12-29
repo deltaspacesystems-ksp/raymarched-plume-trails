@@ -22,7 +22,7 @@ namespace RaymarchedPlumeTrails
 
         // Fixed drawing order for volumes that interpenetrate (sorting those by distance makes them swap places as the camera moves):
         // lower priority is drawn first = behind. 0 (the default) = sorted by distance among themselves. The pad fluid is -1 (always behind
-        // the trails), the physical plumes +1 (always in front).
+        // the trails), the glow of a reentry +1 (always in front).
         public static readonly Dictionary<Renderer, int> Priority = new Dictionary<Renderer, int>();
         public static void SetPriority(Renderer r, int priority) { if (r != null) Priority[r] = priority; }
 
@@ -119,9 +119,12 @@ namespace RaymarchedPlumeTrails
 
         private static readonly System.Comparison<VisibleVolume> volumeOrder = CompareVolumes;
 
-        private float proxScale = 1f, proxWanted = 1f, proxSince;
+        private const float LeastScale = 0.30f;      // each way: below it the 8 shifted pictures no longer fill the gaps between the pixels
+        private float proxScale = 1f, proxWanted = 1f, proxSince, proxNext;
         private float ProximityScale(Camera cam)
         {
+            if (Time.unscaledTime < proxNext) return proxScale;
+            proxNext = Time.unscaledTime + 0.15f;
             const float far = 70f;
             Vector3 eye = cam.transform.position;
             float best = far;
@@ -134,6 +137,9 @@ namespace RaymarchedPlumeTrails
                 if (d < best) best = d;
             }
             float want = best < 10f ? 0.60f : best < 25f ? 0.70f : best < far ? 0.85f : 1f;
+            SmokeQuality.Profile quality = SmokeQuality.Current;
+            if (CapsuleTrail.Instance != null)
+                want = Mathf.Min(want, ScreenCover.Scale(CapsuleTrail.Instance.Cover(cam), (float)cam.pixelWidth * cam.pixelHeight, quality.megapixels * 1e6f, LeastScale) / quality.renderScale);
             if (Mathf.Abs(want - proxWanted) > 0.01f) { proxWanted = want; proxSince = Time.unscaledTime; }
             if (Mathf.Abs(proxWanted - proxScale) > 0.01f && Time.unscaledTime - proxSince > (proxWanted < proxScale ? 0.25f : 1.5f)) proxScale = proxWanted;
             return proxScale;
@@ -220,7 +226,7 @@ namespace RaymarchedPlumeTrails
             bool valid = st.haveHistory
                 && st.prevBody == body
                 && Time.unscaledTime - st.lastTime < 0.25f
-                && Mathf.Abs(cam.fieldOfView - st.prevFov) < 0.01f
+                && Mathf.Abs(cam.fieldOfView - st.prevFov) < 1f
                 && Mathf.Abs(cam.aspect - st.prevAspect) < 0.001f;
 
             // For ScreenStep in the shaders of the volumes. Where a point that is at rest relative to the BODY was, in last frame's view
@@ -235,6 +241,14 @@ namespace RaymarchedPlumeTrails
             Vector3 was = (Vector3)(st.prevBodyPosition + turn * ((Vector3d)eye - bodyPosition));
             Matrix4x4 moved = Matrix4x4.TRS(was, (Quaternion)turn, Vector3.one) * Matrix4x4.Translate(-eye);
             Matrix4x4 reproj = st.prevW2C * moved * cam.cameraToWorldMatrix;
+            // ScreenStep uses today's projection for both views. During a slow zoom
+            // convert the previous view's XY to its own focal length, keeping Z intact.
+            if (valid && cam.fieldOfView != st.prevFov && !cam.orthographic)
+            {
+                float zoom = Mathf.Tan(cam.fieldOfView * Mathf.Deg2Rad * 0.5f)
+                           / Mathf.Tan(st.prevFov * Mathf.Deg2Rad * 0.5f);
+                reproj = Matrix4x4.Scale(new Vector3(zoom, zoom, 1f)) * reproj;
+            }
             Shader.SetGlobalMatrix("_PlumeReprojView", reproj);
             Shader.SetGlobalFloat("_PlumeHistoryValid", valid ? 1f : 0f);
             Shader.SetGlobalFloat("_PlumeFeedback", Mathf.Clamp(SmokeTuning.TemporalFeedback, 0f, 0.98f));
@@ -386,7 +400,7 @@ namespace RaymarchedPlumeTrails
             minX -= margin; minY -= margin; maxX += margin; maxY += margin;
             if (maxX < 0f || minX > 1f || maxY < 0f || minY > 1f) return false;
 
-            // viewport rectangle -> clip rectangle, plus its vertical mirror image (see HeatHazeRenderer.ScreenRect)
+            // viewport rectangle -> clip rectangle, plus its vertical mirror image
             float cy0 = Mathf.Clamp01(minY) * 2f - 1f, cy1 = Mathf.Clamp01(maxY) * 2f - 1f;
             rect = new Vector4(
                 Mathf.Clamp01(minX) * 2f - 1f, Mathf.Min(cy0, -cy1),
@@ -736,7 +750,7 @@ namespace RaymarchedPlumeTrails
             // the temporal accumulation anyway). Three steps, and a step is only taken after it has been wanted for half a second, so that the
             // buffers are not reallocated back and forth.
             // (every preset, High and Ultra too: at full resolution a smoke that fills the screen costs the most; the temporal accumulation gives the detail back)
-            if (SmokeTuning.TemporalUpscale && SystemInfo.supportedRenderTargetCount >= 2) renderScale = Mathf.Max(0.30f, renderScale * ProximityScale(cam));
+            if (SmokeTuning.TemporalUpscale && SystemInfo.supportedRenderTargetCount >= 2) renderScale = Mathf.Max(LeastScale, renderScale * ProximityScale(cam));
             int w = Mathf.Max(1, Mathf.RoundToInt(cam.pixelWidth * renderScale));
             int h = Mathf.Max(1, Mathf.RoundToInt(cam.pixelHeight * renderScale));
 

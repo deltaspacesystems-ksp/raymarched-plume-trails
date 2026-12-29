@@ -25,10 +25,6 @@
   <a href="Docs/changelog_2.0.1.md">Changelog</a>
 </p>
 
-## In development
-
-The new **Pad Smoke** model lets exhaust spread and rise in overlapping clouds as it leaves the launch pad. Smoke drawing order once again follows the cloud settings. These changes are still being tested and are separate from the 2.0.1 download.
-
 ## What's new in 2.0.1
 
 - **Smoke rendering** · The shader bundle now ships uncompressed to address a loading error on KSP Retooled.
@@ -59,8 +55,7 @@ The mod checks GitHub at startup and asks before updating. To disable the check,
 
 - **Smoke sources** · Solid boosters produce trails by default. Turn off the solid-only filter for kerolox, hydrolox and methalox.
 - **Rendering** · Choose a preset in Simple view. Advanced view gives you temporal upscaling, automatic quality and controls for the altitude cutoff.
-- **Flames** · Physical Plumes adds experimental shock diamonds. Real Flames renders glowing soot across a whole engine cluster. Both are off by default.
-- **Lighting** · Try a launch at dusk to see the changing sky colour and the heat haze above the nozzle.
+- **Lighting** · Try a launch at dusk to see the changing sky colour.
 
 ### Optional companions
 

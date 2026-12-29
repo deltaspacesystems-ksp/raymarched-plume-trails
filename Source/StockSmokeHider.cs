@@ -54,8 +54,6 @@ namespace RaymarchedPlumeTrails
         private void Scan()
         {
             found.Clear();
-            PadExits.CollectSmoke(found);
-            if (SmokeTuning.GroundDust) GroundDust.CollectOthers(found);
             List<Vessel> vs = FlightGlobals.VesselsLoaded;
             if (vs == null) return;
             for (int v = 0; v < vs.Count; v++)
@@ -89,8 +87,6 @@ namespace RaymarchedPlumeTrails
             }
         }
 
-        private bool padSmoke, dust;
-
         private void RestoreAll()
         {
             foreach (Renderer r in hidden) if (r != null) r.forceRenderingOff = false;
@@ -103,9 +99,9 @@ namespace RaymarchedPlumeTrails
 
         private void LateUpdate()
         {
-            if (fireball != SmokeTuning.WaterfallFireball || padSmoke != SmokeTuning.PadSmoke || dust != SmokeTuning.GroundDust)
+            if (fireball != SmokeTuning.WaterfallFireball)
             {
-                fireball = SmokeTuning.WaterfallFireball; padSmoke = SmokeTuning.PadSmoke; dust = SmokeTuning.GroundDust;
+                fireball = SmokeTuning.WaterfallFireball;
                 RestoreAll();
             }
             // without the trail shader there is nothing of ours to show instead

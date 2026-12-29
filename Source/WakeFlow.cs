@@ -2,35 +2,34 @@ using UnityEngine;
 
 namespace RaymarchedPlumeTrails
 {
-    // Runs the flow of the hot air behind a reentering vessel on the graphics card (WakeFlow.shader): some 12 small passes a step, 40 steps a second.
+    // Runs the flow of the hot air behind a reentering vessel on the graphics card (WakeFlow.shader): some 12 small passes a step, 18-60 steps a second.
     internal sealed class WakeFlow
     {
         private const int Wide = 1024, High = 512, PressureSteps = 9;      // 8 x 8 slices of 128 x 64 points: CELLS, TILES in both shaders
-        private const float Rate = 40f;                                    // slices born a second
 
         private readonly Material mat;
         private RenderTexture before, now, spare;
-        private float age, waited;
+        private float age, phase;
 
         public WakeFlow(Shader shader) { mat = new Material(shader); }
 
-        // the state a step ago and now: the same gas lies one slice further back in Now
+        // the state a step ago and now: the same gas lies four slices further back in Now
         public Texture Before { get { return before; } }
         public Texture Now { get { return now; } }
-        public float Phase { get { return waited * Rate; } }               // how much of the step is over, 0..1
+        public float Phase { get { return phase; } }               // how much of the step is over, 0..1
 
-        public void Advance(float seconds, HullShape hull, float radius)
+        public void Advance(float seconds, HullShape hull, float radius, float rate)
         {
             RenderTexture active = RenderTexture.active;
-            if (now == null || !now.IsCreated()) { Release(); before = Make(RenderTextureFormat.ARGBHalf); now = Make(RenderTextureFormat.ARGBHalf); spare = Make(RenderTextureFormat.ARGBHalf); waited = 1.01f / Rate; }      // also after a lost device
-            waited = Mathf.Min(waited + seconds, 3f / Rate);               // a slow picture: the wake lags, it does not pile up work
-            while (waited >= 1f / Rate) { waited -= 1f / Rate; Step(hull, radius); }
+            if (now == null || !now.IsCreated()) { Release(); before = Make(RenderTextureFormat.ARGBHalf); now = Make(RenderTextureFormat.ARGBHalf); spare = Make(RenderTextureFormat.ARGBHalf); phase = 1f; }      // also after a lost device
+            phase = Mathf.Min(phase + seconds * rate, 3f);               // a slow picture: the wake lags, it does not pile up work
+            while (phase >= 1f) { phase -= 1f; Step(hull, radius); }
             RenderTexture.active = active;
         }
 
         private void Step(HullShape hull, float radius)
         {
-            age += 1f / Rate;
+            age += 4f / 40f; // noise time per four slices (birth in WakeFlow.shader)
             mat.SetVector("_FlowStep", new Vector4(hull.Half.x / radius, hull.Half.y / radius, age % 3600f, radius)); mat.SetTexture("_FlowShape", hull.Shape);
             mat.SetTexture("_FlowState", now); Graphics.Blit(null, spare, mat, 0);
             mat.SetTexture("_FlowState", spare);

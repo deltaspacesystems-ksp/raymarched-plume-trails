@@ -18,7 +18,7 @@ namespace RaymarchedPlumeTrails
             public Vessel vessel; public GameObject go; public MeshRenderer mr; public Material mat;
             public readonly MaterialPropertyBlock block = new MaterialPropertyBlock(); public readonly Carried carried = new Carried();
             public readonly List<Renderer> hull = new List<Renderer>(); public HullShape shape; public Light light;
-            public Bounds box; public float radius, strength, measuredAt = -99f; public int parts; public Color? shield;
+            public Vector3 air; public float wake; public Bounds box; public float radius, strength, measuredAt = -99f; public int parts; public Color? shield;
         }
         private readonly List<Glow> glows = new List<Glow>();
         private WakeFlow flow;
@@ -42,7 +42,7 @@ namespace RaymarchedPlumeTrails
         {
             CelestialBody b = v.mainBody;
             if (!v.loaded || b == null || !b.atmosphere || v.isEVA) return 0f;
-            return ReentryLaw.Strength(v.srf_velocity.magnitude, v.atmDensity, System.Math.Sqrt(b.gravParameter / b.Radius)) * ReentryLook.Of(b).strength;
+            return ReentryLaw.Strength(v.srf_velocity.magnitude, v.atmDensity, System.Math.Sqrt(b.gravParameter / b.Radius), v.dynamicPressurekPa * 1000.0) * ReentryLook.Of(b).strength;
         }
 
         private void LateUpdate()
@@ -61,17 +61,30 @@ namespace RaymarchedPlumeTrails
                 if (glows.Count >= Most) break;
                 if (v != null && Strength(v) > 0.02f && !glows.Exists(g => g.vessel == v)) glows.Add(Create(v));
             }
-            if (glows.Count == 0) return;
+            if (glows.Count == 0) { if (flow != null && flow.Now != null) flow.Release(); return; }
 
             Glow first = glows.Find(g => g.vessel == FlightGlobals.ActiveVessel) ?? glows[0];
-            foreach (Glow g in glows) { bool changed = Measure(g); if (Flow(g.vessel).sqrMagnitude > 0.5f) g.shape.Update(g.vessel.transform, Flow(g.vessel), g.box, g.radius, g.hull, changed); }
+            foreach (Glow g in glows)
+            {
+                Vessel v = g.vessel;
+                Vector3 drag = Vector3.zero;
+                foreach (Part part in v.parts)
+                    if (part != null && part.dragScalar > 0f) drag -= part.dragVectorDir * part.dragScalar;
+                g.air = drag.sqrMagnitude > 1e-8f ? drag.normalized : -((Vector3)v.srf_velocity).normalized;
+                if (Vector3.Dot(g.air, (Vector3)v.srf_velocity) > 0f) g.air = -g.air;
+                bool changed = Measure(g);
+                if (g.air.sqrMagnitude > 0.5f) g.shape.Update(v.transform, g.air, g.box, g.radius, g.hull, changed);
+                float r = g.radius, longest = Mathf.Max(g.box.extents.x, g.box.extents.y, g.box.extents.z);
+                // Drag in kN over the reference disc, relative to dynamic pressure in kPa.
+                float load = drag.magnitude / Mathf.Max(0.001f, (float)v.dynamicPressurekPa * Mathf.PI * r * r);
+                float extent = Mathf.SmoothStep(0.18f, 1f, g.strength * Mathf.Sqrt(Mathf.Clamp(load, 0.25f, 2f)));
+                g.wake = extent * ReentryLaw.Wake(2f * Mathf.Max(longest - r, 0f), r) * Mathf.Clamp(ReentryLook.Of(v.mainBody).length, 0.3f, 2f);
+            }
             if (flow == null) flow = new WakeFlow(ShaderCache.WakeFlowShader);
             // shortcut: one flow for all, shaped by the vessel you fly; one each when two reentries side by side look like twins
-            flow.Advance(Time.deltaTime, first.shape, first.radius);
+            flow.Advance(Time.deltaTime, first.shape, first.radius, ReentryLaw.Rate(first.vessel.srfSpeed, first.wake));
             foreach (Glow g in glows) Draw(g);
         }
-
-        private static Vector3 Flow(Vessel v) { return -((Vector3)v.srf_velocity).normalized; }
 
         private Glow Create(Vessel v)
         {
@@ -95,7 +108,7 @@ namespace RaymarchedPlumeTrails
             Vessel v = g.vessel;
             if (v.parts.Count == g.parts && Time.time - g.measuredAt < 5f) return false;
             g.parts = v.parts.Count; g.measuredAt = Time.time;
-            Bounds all = new Bounds(); bool any = false; float thick = 0.3f; Vector3 air = Flow(v); float foremost = float.MaxValue; g.shield = null; g.hull.Clear();
+            Bounds all = new Bounds(); bool any = false; float thick = 0.3f; Vector3 air = g.air; float foremost = float.MaxValue; g.shield = null; g.hull.Clear();
             foreach (Part p in v.parts)
             {
                 if (p == null) continue;
@@ -106,7 +119,7 @@ namespace RaymarchedPlumeTrails
                     MeshFilter f = r.GetComponent<MeshFilter>(); SkinnedMeshRenderer skin = r as SkinnedMeshRenderer; Mesh mesh = skin != null ? skin.sharedMesh : f != null ? f.sharedMesh : null;
                     // flames and glows of other mods are see-through
                     if (mesh == null || !r.enabled || !r.gameObject.activeInHierarchy || r.sharedMaterial == null || r.sharedMaterial.renderQueue >= 3000) continue;
-                    Bounds b = ModuleRPTCryo.InPart(v.transform, r, mesh.bounds); g.hull.Add(r); thick = Mathf.Max(thick, Mathf.Min(b.extents.x, Mathf.Min(b.extents.y, b.extents.z)));
+                    Bounds b = HullShape.InFrame(v.transform, r, mesh.bounds); g.hull.Add(r); thick = Mathf.Max(thick, Mathf.Min(b.extents.x, Mathf.Min(b.extents.y, b.extents.z)));
                     if (any) all.Encapsulate(b); else { all = b; any = true; }
                 }
             }
@@ -121,7 +134,7 @@ namespace RaymarchedPlumeTrails
             if (g.shape.Shape == null) return;
             g.shape.Frame(t, out air, out side, out over);
             ReentryLook look = ReentryLook.Of(g.vessel.mainBody);
-            float r = g.radius, deep = g.shape.Deep, longest = Mathf.Max(g.box.extents.x, g.box.extents.y, g.box.extents.z), wake = ReentryLaw.Wake(2f * Mathf.Max(longest - r, 0f), r) * Mathf.Clamp(look.length, 0.3f, 2f);
+            float r = g.radius, deep = g.shape.Deep, longest = Mathf.Max(g.box.extents.x, g.box.extents.y, g.box.extents.z), wake = g.wake;
             // the box round it: the halo before the shock, and the wake that opens (WAKE_OPENING of the shader)
             float ahead = deep + 1.8f * r, length = ahead + deep + wake; Vector2 half = g.shape.Half + 0.06f * (deep + wake) * Vector2.one;
             g.go.transform.SetPositionAndRotation(middle + air * (0.5f * length - ahead), Quaternion.LookRotation(air, over));

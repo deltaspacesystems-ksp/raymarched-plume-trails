@@ -33,9 +33,12 @@ Shader "RaymarchedPlumeTrails/WakeFlow"
         float Inside(float2 p) { return all(p > 1.0 && p < CELLS - 1.0) ? 1.0 : 0.0; }
 
         // the disturbances at birth, about -1 .. 1: slow broad ones and quick fine ones
+        // Four slices travel downstream per solve. Give the new slices
+        // different birth times so they don't form repeating bands.
+        static float birth;
         float Wave(float2 p)
         {
-            float sum = 0.0, t = _FlowStep.z;
+            float sum = 0.0, t = birth;
             [unroll]
             for (int i = 0; i < 14; i++)
             {
@@ -45,7 +48,7 @@ Shader "RaymarchedPlumeTrails/WakeFlow"
             return sum / 2.65;
         }
         float Away(float2 p) { return tex2Dlod(_FlowShape, float4(0.5 + 0.5 * p / _FlowStep.xy, 0.0, 0.0)).g / _FlowStep.w; }
-        float Stream(float2 p) { float a = Away(p); return exp(-a * a / (4.0 * SHELL * SHELL)) * (SWIRL * Wave(p) + PAIR * p.y * cos(1.1 * p.x) + SHED * sin(3.6 * _FlowStep.z + 0.9 * p.x) * (1.0 - 0.4 * p.y * p.y)); }
+        float Stream(float2 p) { float a = Away(p); return exp(-a * a / (4.0 * SHELL * SHELL)) * (SWIRL * Wave(p) + PAIR * p.y * cos(1.1 * p.x) + SHED * sin(3.6 * birth + 0.9 * p.x) * (1.0 - 0.4 * p.y * p.y)); }
         ENDCG
 
         Pass   // 0: every slice becomes the next one, a step older; the first is born, a hot layer round the shadow of the hull
@@ -55,11 +58,12 @@ Shader "RaymarchedPlumeTrails/WakeFlow"
             float4 frag (v2f_img i) : SV_Target
             {
                 float3 at = Here(i.uv); float2 cell = Cell();
-                if (at.z > 0.5)
+                if (at.z > 3.5)
                 {
-                    float2 speed = State(at.xy, at.z - 1.0).yz;
-                    return State(at.xy - speed / cell, at.z - 1.0) * Inside(at.xy);
+                    float2 speed = State(at.xy, at.z - 4.0).yz;
+                    return State(at.xy - 2.0 * speed / cell, at.z - 4.0) * Inside(at.xy);
                 }
+                birth = _FlowStep.z - at.z / 40.0;
                 float2 p = (at.xy - 0.5 * CELLS) * cell; float a = Away(p); float2 far = float2(0.7, 0.0);
                 // the tips of flaps and noses heat the air most and trail streamers: there the outline bends away on all sides
                 float tip = saturate(1.6 * (0.25 * (Away(p + far) + Away(p - far) + Away(p + far.yx) + Away(p - far.yx)) - a));

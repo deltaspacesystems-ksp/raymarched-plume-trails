@@ -11,6 +11,7 @@ namespace RaymarchedPlumeTrails
         public struct Profile
         {
             public float renderScale;   // fraction of screen resolution the volume renders at
+            public float megapixels;    // how many pixels of smoke at most (ScreenCover): smoke that fills the screen is drawn smaller and put together over several frames
             public float marchScale;    // multiplier on the primary march step budget
             public int lightNear;       // shadow-ray samples with the camera close to the volume
             public int lightFull;       // ... at full-quality distance
@@ -23,11 +24,11 @@ namespace RaymarchedPlumeTrails
 
         private static readonly Profile[] Presets =
         {
-            new Profile { renderScale = 0.60f, marchScale = 0.50f, lightNear = 2, lightFull = 2, lightMin = 2, shadowSteps = 6, shadowMapRes = 384 },
-            new Profile { renderScale = 0.80f, marchScale = 0.75f, lightNear = 2, lightFull = 4, lightMin = 2, shadowSteps = 10, shadowMapRes = 512 },
+            new Profile { renderScale = 0.60f, megapixels = 0.13f, marchScale = 0.50f, lightNear = 2, lightFull = 2, lightMin = 2, shadowSteps = 6, shadowMapRes = 384 },
+            new Profile { renderScale = 0.80f, megapixels = 0.17f, marchScale = 0.75f, lightNear = 2, lightFull = 4, lightMin = 2, shadowSteps = 10, shadowMapRes = 512 },
             // High reproduces the constants that were hard-coded before presets existed (except the shadow maps, 256 -> 768: their 12 m texels showed as blocks).
-            new Profile { renderScale = 1.00f, marchScale = 1.00f, lightNear = 3, lightFull = 4, lightMin = 2, shadowSteps = 16, shadowMapRes = 768 },
-            new Profile { renderScale = 1.00f, marchScale = 1.50f, lightNear = 6, lightFull = 6, lightMin = 4, shadowSteps = 24, shadowMapRes = 1024 },
+            new Profile { renderScale = 1.00f, megapixels = 0.20f, marchScale = 1.00f, lightNear = 3, lightFull = 4, lightMin = 2, shadowSteps = 16, shadowMapRes = 768 },
+            new Profile { renderScale = 1.00f, megapixels = 0.24f, marchScale = 1.50f, lightNear = 4, lightFull = 4, lightMin = 4, shadowSteps = 24, shadowMapRes = 1024 },
         };
 
         // What each governor step multiplies resolution / samples by.
@@ -44,6 +45,7 @@ namespace RaymarchedPlumeTrails
                 Profile p = Presets[Mathf.Clamp(SmokeTuning.QualityPreset, 0, Presets.Length - 1)];
                 float a = StepScale[Mathf.Clamp(AutoStep, 0, StepScale.Length - 1)];
                 p.renderScale = Mathf.Max(0.40f, p.renderScale * a);
+                p.megapixels *= a * a;
                 p.marchScale = Mathf.Max(0.35f, p.marchScale * a);
                 p.shadowSteps = Mathf.Max(4, Mathf.RoundToInt(p.shadowSteps * a));
                 return p;

@@ -9,8 +9,7 @@ namespace RaymarchedPlumeTrails
 {
     // Integration with Waterfall (the engine-flame mod). Waterfall draws the flame of an engine as models parented to its
     // thrust transform; this mod draws the smoke that continues from the flame's end. Reading the flame's real extent from
-    // Waterfall lets the smoke start where the flame ends (not at a guessed distance), lets the heat haze wrap the actual
-    // flame, and sizes things from what is on screen.
+    // Waterfall lets the smoke start where the flame ends (not at a guessed distance), and sizes things from what is on screen.
     //
     // Everything is reflection: there is no reference to Waterfall.dll, so the mod works with or without it, and a
     // Waterfall update that moves a member only disables the integration (one log line), it cannot break the mod.
@@ -111,45 +110,6 @@ namespace RaymarchedPlumeTrails
             return any;
         }
 
-        // THE LOOK OF THE FLAME as the config of its author made it: the two tints of its materials (Waterfall's shaders have _StartTint at the nozzle and _EndTint at the
-        // tip, and a _Brightness), averaged over the effects of the module weighted by brightness. The physical plume takes its colours from here when asked to.
-        public struct FlameLook { public Color start, end; public float brightness; public bool valid; }
-        private static readonly Dictionary<PartModule, KeyValuePair<float, FlameLook>> lookCache = new Dictionary<PartModule, KeyValuePair<float, FlameLook>>();
-
-        public static FlameLook ReadLook(PartModule module)
-        {
-            FlameLook look = new FlameLook();
-            if (module == null || fAllFX == null || fEffRenderers == null) return look;
-            KeyValuePair<float, FlameLook> hit;
-            if (lookCache.TryGetValue(module, out hit) && Time.time - hit.Key < 0.5f) return hit.Value;
-            try
-            {
-                IEnumerable effects = fAllFX.GetValue(module) as IEnumerable;
-                if (effects != null)
-                {
-                    Color s = Color.black, e = Color.black; float wSum = 0f, bSum = 0f;
-                    foreach (object eff in effects)
-                    {
-                        IList renderers = fEffRenderers.GetValue(eff) as IList;
-                        if (renderers == null) continue;
-                        for (int i = 0; i < renderers.Count; i++)
-                        {
-                            Renderer r = renderers[i] as Renderer;
-                            Material m = r != null ? r.sharedMaterial : null;
-                            if (m == null || !m.HasProperty("_StartTint") || !m.HasProperty("_EndTint")) continue;
-                            float b = m.HasProperty("_Brightness") ? Mathf.Max(m.GetFloat("_Brightness"), 0.01f) : 1f;
-                            s += m.GetColor("_StartTint") * b; e += m.GetColor("_EndTint") * b; wSum += b; bSum += b;
-                        }
-                    }
-                    if (wSum > 0f) { look.start = s / wSum; look.end = e / wSum; look.brightness = bSum; look.valid = true; }
-                }
-            }
-            catch (Exception) { }
-            if (lookCache.Count > 200) lookCache.Clear();      // modules of vessels long gone
-            lookCache[module] = new KeyValuePair<float, FlameLook>(Time.time, look);
-            return look;
-        }
-
         private static bool IsSmoke(object effect) { return fEffName != null && StockSmokeHider.IsSmokeEffect(fEffName.GetValue(effect) as string); }
 
         // the renderers of the smoke effects of every Waterfall module of a part (StockSmokeHider)
@@ -169,29 +129,6 @@ namespace RaymarchedPlumeTrails
                     foreach (object r in renderers) if (r is Renderer) into.Add((Renderer)r);
                 }
             }
-        }
-
-        // Switches the flame models of a Waterfall module on or off WITHOUT touching its own bookkeeping (forceRenderingOff only
-        // stops them being drawn), so Waterfall keeps running and the flame returns the moment we stop drawing the physical plume.
-        public static void SetFlameVisible(PartModule module, bool visible)
-        {
-            if (module == null || fAllFX == null || fEffRenderers == null) return;
-            try
-            {
-                IEnumerable effects = fAllFX.GetValue(module) as IEnumerable;
-                if (effects == null) return;
-                foreach (object eff in effects)
-                {
-                    IList renderers = fEffRenderers.GetValue(eff) as IList;
-                    if (renderers == null) continue;
-                    for (int i = 0; i < renderers.Count; i++)
-                    {
-                        Renderer r = renderers[i] as Renderer;
-                        if (r != null) r.forceRenderingOff = !visible;
-                    }
-                }
-            }
-            catch (Exception) { }
         }
 
         // Everything about the flame of one nozzle that a method of measuring could use, for FlameDump. Method A is Measure (the bounds boxes), B the boxes of the meshes in

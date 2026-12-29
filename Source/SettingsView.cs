@@ -15,8 +15,8 @@ namespace RaymarchedPlumeTrails
     // Names in the Slider / Tog / Choice calls are checked against SmokeTuning by Tools/config_check.ps1 (and at run time: an unknown name is logged once and skipped).
     internal static class SettingsView
     {
-        public static readonly string[] TabNames = { "Trail", "Engine types", "Engines", "Sky & light", "Effects", "Cool things", "Quality", "Developer" };
-        private const int Trail = 0, Kinds = 1, Engines = 2, Sky = 3, Effects = 4, Cool = 5, Quality = 6, Developer = 7;
+        public static readonly string[] TabNames = { "Trail", "Engine types", "Engines", "Sky & light", "Cool things", "Quality", "Developer" };
+        private const int Trail = 0, Kinds = 1, Engines = 2, Sky = 3, Cool = 4, Quality = 5, Developer = 6;
 
         public static int Tab;
         public static string Search = "";
@@ -238,8 +238,6 @@ namespace RaymarchedPlumeTrails
             Tog("NewTrailRoot", "Smoke grows out of the flame", "The exhaust leaves along the nozzle and curls into the path of a turning rocket.");
             Slider("NewTrailRootWidth", "Width at the nozzle", "1 = as before; lower = the smoke does not swell over the bell of the nozzle.", 0.2f, 1.2f);
             Slider("NewTrailGlow", "Glow of the hot exhaust", "How brightly the flame lights the smoke next to the nozzle.", 0f, 6f);
-            Tog("PadSmoke", "Smoke from the launch pad", "All engines: smoke or steam comes out of the flame trench of the pad, or runs out over the ground where there is none.");
-            Tog("GroundDust", "Dust and spray", "Engines close to the bare ground blow dust off it, in the colour of the ground, and wheels and touchdowns raise it; at sea it is white spray and a splash. The same dust of KerbalFX is not drawn meanwhile.");
             Tog("HideStockSmoke", "Hide the engines' own smoke", "Stock, SmokeScreen and Waterfall smoke is not drawn on any engine, also on those that leave no trail of ours.");
             Tog("WaterfallFireball", "Keep Waterfall's orange fireball", "The long orange cloud behind solid boosters, part of Waterfall's flame. Off: it is not drawn.", true);
             Slider("NewTrailEngineLight", "Light of the flame on the smoke", "How strongly the flame lights the smoke around it.", 0f, 5f);
@@ -308,7 +306,6 @@ namespace RaymarchedPlumeTrails
             Tog("WaterfallIntegration", "Smoke continues from the Waterfall flame", "With the Waterfall mod: the flame's real length and width are read, and the smoke takes over where the flame ends.");
             Slider("WaterfallHandoff", "Smoke starts at (x flame length)", "How far along the flame the smoke starts.", 0f, 1.5f, "", true);
             Slider("WaterfallHandoffWidth", "Smoke starts as wide as (x flame)", "The smoke is released at least this share of the flame's width wide: high up the flame is a wide bell. 0 = the nozzle's size.", 0f, 1.2f, "", true);
-            Slider("WaterfallHazeLength", "Heat haze length (x flame length)", "How far along the flame the heat haze reaches.", 0.8f, 3f, "", true);
         }
 
         private static void DrawEngines()
@@ -340,7 +337,6 @@ namespace RaymarchedPlumeTrails
             Slider("SpeedBillowMin", "Full size below speed", "Below this speed the smoke has its full size.", 0f, 300f, " m/s");
             Slider("SpeedThinTrailMax", "Thinnest at speed", "At this speed the trail is at its thinnest.", 50f, 2500f, " m/s");
             Slider("ThinTrailSizeMult", "Size at that speed", "The size of the trail at that speed, relative to normal.", 0.1f, 2f);
-
 
             Sec(Engines, "Physical jet");
             Tog("PhysicsMode", "Physical jet", "The jet is computed: entrainment of the air, buoyancy, wind and the wall jet on the ground.");
@@ -377,58 +373,11 @@ namespace RaymarchedPlumeTrails
             Slider("ScattererTintStrength", "Strength of that tint", "How much of that colour the smoke takes.", 0f, 1f, "", true);
         }
 
-        public static readonly string[] RealFlameNames = { "Off", "Listed engines", "All kerosene engines" };
-
         private static void DrawEffects()
         {
-            Sec(Cool, "Real flames");
-            Choice("RealFlame", "Real flames", "A flame of glowing soot for the whole engine cluster, that swells and fades as the air thins. Replaces the Waterfall flame. Listed = the engines set up for it in Engines/real_flames.cfg.", RealFlameNames);
-            Slider("RealFlameBrightness", "Brightness", "How bright the flame is.", 0.2f, 3f, " x", true);
-            Slider("RealFlameLength", "Length", "Scales the length of the flame.", 0.4f, 2.5f, " x", true);
-
-            Sec(Cool, "Physical plumes");
-            Tog("PhysicalPlumes", "Physical flames (experimental)", "Flames with shock diamonds, a core and afterburning, computed from the engine's own numbers. Replaces the Waterfall flame while drawn.");
-            Tog("PlumeFromWaterfall", "Size and colours from Waterfall", "Takes the size and the colours from the Waterfall flame of the engine.", true);
-            Tog("PlumeHideWaterfall", "Switch off Waterfall's flame", "While the physical flame is drawn, Waterfall's flame is hidden.", true);
-            Slider("PlumeExposure", "Brightness", "How bright the flame is.", 0.2f, 5f, "", true);
-            Slider("PlumeStreak", "Long streak at altitude", "A long exposure: smooth and narrow, hundreds of metres. 0 = off.", 0f, 1f, "", true);
-            Slider("PlumeScale", "Length", "Scales the length of the flame.", 0.3f, 3f, " x", true);
-            Slider("PlumeWidthScale", "Width", "Scales the width of the flame.", 0.3f, 3f, " x", true);
-            Slider("PlumeSootScale", "Soot", "How dark the flame is.", 0f, 2f, " x", true);
-            Slider("PlumeSteps", "Quality", "More ray steps = a smoother flame, slower.", 32f, 192f, "", true);
-            Slider("PlumeMaxEngines", "Flames drawn", "At most this many nozzles get a flame (the nearest first).", 1f, 40f, "", true);
-            Tog("PlumeDeflect", "Flame turned by the pad", "The flame is deflected by the surface it hits.", true);
-            Slider("PlumeDeflectSpread", "Turned flame thickening", "How much the deflected flame thickens.", 0.3f, 3f, " x", true);
-
-            Sec(Effects, "Cold propellant");
-            Tog("CryoFrost", "Rime on cold tanks", "White rime on Starship's tanks, as high as the oxygen and the methane stand. It grows on the ground and falls off in flight.");
-            Tog("CryoVapour", "Cold vapour", "White vapour out of the vents, down the tanks and under the engines while the fuelled rocket stands on the ground.");
-
             Sec(Cool, "Reentry");
             Tog("ReentryPlasma", "Glowing air at reentry", "A bow shock in front of the vessel and a long swirling wake behind it, from a small simulation of the flow. With Firefly installed only the wake is drawn.");
             Slider("ReentryBrightness", "Reentry brightness", "How bright the glowing air is.", 0.1f, 3f, " x", true);
-
-            Sec(Cool, "Engine mist");
-            Tog("AltitudeMist", "Mist of liquid engines at altitude", "In thin air and in vacuum a liquid engine blooms into a wide, thin mist behind its flame. Solid boosters have none.");
-            Slider("AltitudeMistAmount", "Mist density", "How thick that mist is.", 0f, 3f, "", true);
-            Slider("AltitudeMistBrightness", "Mist brightness", "How brightly the sun, the planet and the flame light it.", 0f, 3f, " x", true);
-            Slider("AltitudeMistWidth", "Mist width", "How wide the mist opens.", 0.2f, 4f, " x", true);
-            Slider("AltitudeMistVacuumWidth", "Mist width in vacuum", "How much wider or narrower it opens where there is next to no air.", 0.3f, 4f, " x", true);
-            Slider("AltitudeMistLength", "Mist length", "How far behind the engine it is drawn.", 0.3f, 3f, " x", true);
-            Slider("AltitudeMistFrom", "Mist from altitude", "No mist below this.", 0f, 60f, " km", true);
-            Slider("AltitudeMistCeiling", "Mist up to altitude", "No mist above this. Above the atmosphere it is the bloom in vacuum.", 10f, 1000f, " km", true);
-            Tog("AltitudeMistWallManual", "Set the mist wall by hand", "Off: how hollow the mist is follows the engine, its cluster, the pressure, the altitude and the air.");
-            if (SmokeTuning.AltitudeMistWallManual)
-                Slider("AltitudeMistWall", "Mist wall thickness", "1 = evenly filled. Lower: thinner inside, with a denser and thinner skin.", 0.08f, 1f, "", true);
-
-            Sec(Effects, "Heat haze");
-            Tog("HeatHaze", "Heat haze over the nozzle", "The air behind the nozzle shimmers (refraction).");
-            Slider("HeatHazeStrength", "Strength", "How strong the shimmer is.", 0f, 1f, "", true);
-            Slider("HeatHazeAmount", "Displacement", "How far the picture is shifted.", 0f, 1f, "", true);
-            Slider("HeatHazeMaxShift", "Largest shift", "The largest shift, as a part of the screen.", 0.001f, 0.03f, "", true);
-            Slider("HeatHazeLengthDiameters", "Length", "How far behind the nozzle it reaches, in nozzle diameters.", 3f, 40f, "", true);
-            Slider("HeatHazeScale", "Size of the ripples", "The size of the shimmer.", 0.3f, 8f, " m", true);
-            Slider("HeatHazeSpeed", "Speed of the stream", "How fast the ripples stream away.", 0f, 120f, " m/s", true);
 
         }
 
@@ -445,7 +394,7 @@ namespace RaymarchedPlumeTrails
 
             Sec(Quality, "Cost of the picture");
             Slider("NewTrailLod", "Detail far away", "Level of detail far from the camera: 0 = off, 1 = default, more = coarser (faster).", 0f, 4f);
-            Slider("NewTrailNoiseMip", "Noise filtering", "The noise is filtered to the step of the ray. 0 = off, 0.25 = default, more = softer.", 0f, 2f);
+            Slider("NewTrailNoiseMip", "Noise filtering", "The noise is filtered to the step of the ray. 0 = off, 0.45 = default, more = softer.", 0f, 2f);
             Tog("NewTrailShadowMap", "Shadow maps", "The shadows of the trail come from maps rendered from the sun. Off: a ray to the sun for every pixel (slow).");
             Tog("NewTrailLightEverySample", "Own light for every sample", "Off: the light is reused between samples (faster, but see-through smoke looks flat).");
         }

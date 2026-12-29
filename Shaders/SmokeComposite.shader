@@ -162,9 +162,15 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
 
             fixed4 frag(v2f i) : SV_Target
             {
-                float2 sampledUv;
+                float2 sampledUv = i.uv;
                 bool depthEdge;
-                float4 smoke = SampleSmokeByDepth(i.uv, 0.0, sampledUv, depthEdge) * _PlumeOpacity;
+                // The resolved history is already depth-aware and full size.
+                float4 smoke;
+                [branch] if (all(_MainTex_TexelSize.zw == _ScreenParams.xy))
+                    smoke = tex2D(_MainTex, i.uv);
+                else
+                    smoke = SampleSmokeByDepth(i.uv, 0.0, sampledUv, depthEdge);
+                smoke *= _PlumeOpacity;
                 if (_PlumeCloudOcc > 0.0 && smoke.a > 1e-4) smoke *= CloudInFront(i.uv, sampledUv);
                 return smoke;
             }
@@ -243,6 +249,18 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 // read where its rays went: taken at the middle of the texels the smoke trembled with the jitter wherever the history is of no use (smoke that rushes by)
                 float2 texel = abs(_MainTex_TexelSize.xy), shift = _PlumeJitter.xy * texel;
                 float4 cur = SampleSmokeByDepth(uv, shift, sampledUv, depthEdge);
+                // A moving rim can reject the entire history. Prefilter the coarse
+                // grid there so individual dithered rays don't turn into dots.
+                // Four bilinear taps give a tent filter at texel centres.
+                [branch] if (!depthEdge && _MainTex_TexelSize.z < 0.65 * _ScreenParams.x)
+                {
+                    float2 p = uv - shift;
+                    float2 h = texel * 0.5;
+                    float4 smoothCur = 0.25 * (tex2D(_MainTex, p + h) + tex2D(_MainTex, p - h)
+                        + tex2D(_MainTex, p + float2(h.x, -h.y)) + tex2D(_MainTex, p - float2(h.x, -h.y)));
+                    if (smoothCur.a == 0.0 && cur.a == 0.0) return cur;
+                    cur = lerp(cur, smoothCur, saturate(5.0 * abs(cur.a - smoothCur.a)));
+                }
                 if (_PlumeHistoryValid < 0.5) return cur;
 
                 float2 base = (floor((uv - shift) / texel) + 0.5) * texel;

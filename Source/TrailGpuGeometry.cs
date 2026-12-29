@@ -117,6 +117,25 @@ namespace RaymarchedPlumeTrails
             return best;
         }
 
+        // marks what the smoke hides, seen from 'eye' along three unit axes (all in the frame of the trail); tanX, tanY: half of the field of view
+        public void Cover(ScreenCover cover, Vector3 eye, Vector3 right, Vector3 up, Vector3 ahead, float tanX, float tanY)
+        {
+            for (int s = 0; s < Count; s++)
+            {
+                Vector4 a = segments[s * VectorsPerSegment], b = segments[s * VectorsPerSegment + 1];
+                int parts = Mathf.Clamp(Mathf.CeilToInt(((Vector3)(b - a)).magnitude / Mathf.Max(a.w + b.w, 0.1f)), 1, 12);
+                for (int i = 0; i <= parts; i++)
+                {
+                    Vector4 at = Vector4.Lerp(a, b, i / (float)parts);
+                    Vector3 to = (Vector3)at - eye; float r = at.w * CapsuleTrail.Inflate, z = Vector3.Dot(to, ahead);
+                    if (z < -r) continue;
+                    if (to.sqrMagnitude < r * r) { cover.Disc(0f, 0f, 9f, 9f); return; }      // the eye is in the smoke
+                    z = Mathf.Max(z, 0.3f * r);
+                    cover.Disc(Vector3.Dot(to, right) / (z * tanX), Vector3.Dot(to, up) / (z * tanY), r / (z * tanX), r / (z * tanY));
+                }
+            }
+        }
+
         // to the surface of one capsule (xyz = end, w = radius there); negative inside
         internal static float SegmentDistance(Vector3 p, Vector4 a, Vector4 b)
         {

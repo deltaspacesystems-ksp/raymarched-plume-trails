@@ -4,7 +4,7 @@ using UnityEngine;
 namespace RaymarchedPlumeTrails
 {
     // The emitter of the volumetric trail. One tracked group per engine cluster; every physics tick each running group says where its smoke starts, how wide and
-    // how dense it is, and the trail (CapsuleTrail) lays the nodes. Also reports the heat haze and the scene light of the flame.
+    // how dense it is, and the trail (CapsuleTrail) lays the nodes. Also reports the scene light of the flame.
     // (The pre-1.0 puff renderer that used to live here is in old/legacy_renderer.)
     public partial class LaunchSmokeController : VesselModule
     {
@@ -355,7 +355,7 @@ namespace RaymarchedPlumeTrails
                 if (SmokeTuning.NewTrail) trailCandidates.AddRange(g.samples);
             }
 
-            // Smoke grouping is spatial and can span separate haze/light groups.
+            // Smoke grouping is spatial and can span separate light groups.
             trailMerges.Update(trailCandidates, CapsuleTrail.Instance, RelativeAirDensity(vessel), ref nextTrailKey);
             foreach (TrackedGroup g in trackedGroups)
             {
@@ -367,12 +367,6 @@ namespace RaymarchedPlumeTrails
             }
             trailMerges.Emit(CapsuleTrail.Instance, vessel.mainBody);
             if (canSpawn && SmokeTuning.NewTrail) EmitTailOff();
-            if (canSpawn && SmokeTuning.NewTrail && SmokeTuning.PadSmoke) EmitPad(liveSamples);
-            if (SmokeTuning.GroundDust && vessel.mainBody != null && GroundDust.Near(vessel))
-            {
-                EngineClusterUtils.Below under = EngineClusterUtils.Beneath(canSpawn ? liveSamples : EngineClusterUtils.GatherEngineSamples(vessel, false, liveSampleBuffer), vessel.upAxis);
-                if (!OnSite(under.at)) dust.Emit(vessel, under, GroundDust.Air(vessel));
-            }
 
             emitLogTimer -= dt0;
             if (emitLogTimer <= 0f && liveSamples.Count > 0)
@@ -387,144 +381,6 @@ namespace RaymarchedPlumeTrails
 
             for (int i = trackedGroups.Count - 1; i >= 0; i--)
                 if (trackedGroups[i].partIds.Count == 0) { EndGroup(trackedGroups[i]); trackedGroups.RemoveAt(i); }
-        }
-
-        private readonly Dictionary<PadExits.Pad, int> padKeys = new Dictionary<PadExits.Pad, int>();      // the first chain key of the openings of a pad
-        private float nextPadSearch;
-
-        private static readonly Color trenchFire = new Color(1f, 0.7f, 0.32f);      // the light of the fire in the openings
-        // the exhaust that falls into the flame trench of a pad comes out of its openings (PadJet), the rest runs out over the ground
-        private void EmitPad(List<EngineSample> samples)
-        {
-            float air = RelativeAirDensity(vessel);
-            if (air >= 0.05f && Time.time >= nextPadSearch && PadExits.Near(vessel)) { nextPadSearch = Time.time + 3f; PadExits.Search(vessel.CoM); }
-            if (samples.Count == 0 || air < 0.05f) return;
-            float inTrenches = 0f;
-            foreach (PadExits.Pad pad in PadExits.Pads)
-            {
-                if (!pad.Usable) continue;
-                Transform frame = pad.frame;
-                Vector3 centre = frame.TransformPoint(pad.centre), up = FlightGlobals.getUpAxis(centre);
-                float thrust = 0f, caught = 0f, solid = 0f;
-                for (int i = 0; i < samples.Count; i++)
-                {
-                    EngineSample s = samples[i];
-                    float down = -Vector3.Dot(s.forward.normalized, up);
-                    if (down < 0.5f) continue;
-                    float height = Vector3.Dot(s.position - centre, up);
-                    float miss = pad.Miss(Vector3.ProjectOnPlane(s.position + s.forward.normalized * (height / down) - centre, up));
-                    float into = s.thrustKN * PadJet.Share(pad.Opening, miss, 0.5f * s.nozzleDiameter, height);
-                    thrust += s.thrustKN; caught += into;
-                    if (s.isSolid) solid += into;
-                }
-                if (caught <= 0f) continue;
-                inTrenches += caught;
-                int exits = pad.at.Count;
-                bool thick = solid > 0.5f * caught;
-                float share = caught / thrust, speed = PadJet.ExitSpeed(caught, exits, pad.exitRadius), density = PadJet.Density(speed, share, thick);
-                if (speed < PadJet.LeastSpeed || density < 0.02f) continue;      // the chains time out
-                int first;
-                if (!padKeys.TryGetValue(pad, out first)) { padKeys[pad] = first = nextTrailKey; nextTrailKey += exits; }
-                for (int i = 0; i < exits; i++)
-                {
-                    float side, rise, pulse;
-                    PadJet.Sway(Time.time, i, out side, out rise, out pulse);
-                    Vector3 at = frame.TransformPoint(pad.at[i]), outward = frame.TransformDirection(pad.direction[i]);
-                    CapsuleTrail.TrailMotion motion = default(CapsuleTrail.TrailMotion);
-                    motion.direction = outward + Vector3.Cross(up, outward) * side + up * rise;
-                    motion.turned = frame.TransformDirection(pad.turned[i]); motion.turnAt = pad.turnAt[i];
-                    motion.jet = TrailJet.Make(pad.exitRadius, speed * pulse, 0f, air); motion.jet.mixingLoss = PadJet.Mixing;
-                    motion.push = 1f;
-                    motion.life = PadJet.Life(thick); motion.lift = PadJet.Lift(thick); motion.every = PadJet.Interval(exits);
-                    motion.evaporation = PadJet.Evaporation(thick); motion.fire = PadJet.Fire(speed, share, thick);
-                    CapsuleTrail.Instance.Push(first + i, vessel.mainBody, at, pad.exitRadius, density, false, pad.exitRadius, motion, PlumeKind.Solid,
-                        CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
-                    jetPts.Clear(); jetPts.Add(at);      // no root, only the link from the newest node to the opening
-                    CapsuleTrail.Instance.TrySetHead(first + i, jetPts, pad.exitRadius, pad.exitRadius, density, Color.clear, pad.exitRadius, false);
-                    EngineLights.Report(-1000000 - first - i, frame, at, trenchFire, PadJet.LampRange(pad.exitRadius), PadJet.LampPower * density);
-                }
-            }
-            EmitGround(samples, inTrenches, air);
-        }
-
-        private double siteLatitude, siteLongitude, siteAltitude;        // where this vessel last stood on a launch site, or what was built where its exhaust hits
-        private bool hasSite, bareSite; private CelestialBody siteBody;      // bareSite: the bare ground of a planet, its cloud is dust
-        private readonly PadFlow flow = new PadFlow();                   // where the exhaust runs from there, measured from the site
-        private Vector3d siteAt;
-        private PadFlow.Ray siteRay;
-        private const float SiteRadius = 150f, GroundReach = 250f;
-        private readonly GroundDust dust = new GroundDust();
-
-        // worked out afresh each time: the game moves its origin, and siteAt is only kept up to date in air
-        private bool OnSite(Vector3 at)
-        {
-            if (!hasSite || !SmokeTuning.PadSmoke || siteBody != vessel.mainBody) return false;
-            Vector3d site = siteBody.GetWorldSurfacePosition(siteLatitude, siteLongitude, siteAltitude);
-            return Vector3.ProjectOnPlane((Vector3)(at - site), vessel.upAxis).magnitude <= SiteRadius;
-        }
-
-        private void SetSite(CelestialBody world, Vector3d place, bool bare = false)
-        {
-            bareSite = bare;
-            world.GetLatLonAlt(place, out siteLatitude, out siteLongitude, out siteAltitude);
-            siteAt = place; hasSite = true; siteBody = world;
-            siteRay = (Vector3 from, Vector3 way, float length, out float d, out Vector3 n) => SurfaceProbe.Along((Vector3)(siteAt + from), way, length, out d, out n);
-            flow.Forget();
-        }
-
-        // What misses the trench hits the ground under the rocket and runs on where the site lets it (PadFlow): smoke or steam on launch sites and on whatever is built (a
-        // landing pad), on the bare ground of a planet the dust it tears loose (DustLaw).
-        private void EmitGround(List<EngineSample> samples, float inTrenches, float air)
-        {
-            CelestialBody world = vessel.mainBody;
-            siteAt = world.GetWorldSurfacePosition(siteLatitude, siteLongitude, siteAltitude);
-            EngineClusterUtils.Below under = EngineClusterUtils.Beneath(samples, vessel.upAxis);
-            float left = under.thrust - inTrenches;
-            if (left <= 1f) return;
-            Vector3 at = under.at, along = under.along, up = vessel.upAxis;
-            float distance; Vector3 slope; Collider surface;
-            if (!SurfaceProbe.Along(at, along, GroundReach, out distance, out slope, out surface)) return;
-            bool built = surface.GetComponentInParent<PQ>() == null, stands = vessel.situation == Vessel.Situations.PRELAUNCH || !string.IsNullOrEmpty(vessel.landedAt);
-            Vector3 hit = at + along * distance;
-            if (bareSite && (built || (world.ocean && world.GetAltitude(hit) < 0.0))) hasSite = bareSite = false;      // from the ground onto a pad, or out over the sea
-            if (built && stands && (!hasSite || (vessel.CoMD - siteAt).magnitude > 20.0)) SetSite(world, vessel.CoMD);
-            else if (!OnSite(at))
-            {
-                if (!built && (!SmokeTuning.GroundDust || (world.ocean && world.GetAltitude(hit) < 0.0) || SurfaceProbe.OnShip(vessel, at, along, distance))) return;
-                SetSite(world, hit, !built);
-            }
-            if (bareSite) CapsuleTrail.DustColour = dust.Colour(surface.GetComponentInParent<PQ>(), hit);
-
-            bool thick = under.solid > 0.5f * under.thrust;
-            float nozzle = Mathf.Sqrt(under.area), radius = PadJet.GroundRadius(nozzle, distance), trenches = 0f;
-            flow.Update(siteRay, (Vector3)(at - siteAt), along, up, distance, PadJet.JetRadius(nozzle, distance));
-            foreach (PadFlow.Way way in flow.Ways) if (PadJet.Trench(way.halfWidth, radius)) trenches += way.share;
-            foreach (PadFlow.Way way in flow.Ways)
-            {
-                float width, speed, dense, fire, side, rise, pulse;
-                bool trench = PadJet.WayJet(left, way.share, trenches, way.halfWidth, radius, thick, out width, out speed, out dense, out fire);
-                if (bareSite) { dense = DustLaw.CloudDensity(left, nozzle, distance, air); fire = 0f; }
-                way.shown = PadJet.GroundEase(way.shown, dense, TimeWarp.fixedDeltaTime);
-                if (speed < PadJet.LeastSpeed || way.shown < PadJet.GroundTrace) continue;      // the chain times out
-                if (way.key < 0) { way.key = nextTrailKey++; way.dense = dense; }
-                way.dense = PadJet.Eased(way.dense, dense, TimeWarp.fixedDeltaTime);      // a steep fall along the cloud was seen as a jump whenever a node in it went
-                if (!trench) { width *= PadJet.GroundWidth(way.shown); dense = Mathf.Max(way.dense, PadJet.LeastGround); } else dense = way.dense * way.shown;
-                PadExits.HideDust(at + along * distance);
-                Vector3 from = trench ? (Vector3)(siteAt + way.at) : at + along * distance + up * (0.3f * radius);      // in the open it is one cloud from where it hits
-                PadJet.Sway(Time.time, way.key, out side, out rise, out pulse);
-                CapsuleTrail.TrailMotion motion = default(CapsuleTrail.TrailMotion);
-                motion.direction = way.direction.normalized + Vector3.Cross(up, way.direction.normalized) * (trench ? 0.3f * side : side);
-                motion.turned = way.turned; motion.turnAt = way.turnAt;
-                motion.jet = TrailJet.Make(width, speed * pulse, 0f, air); motion.jet.mixingLoss = trench ? PadJet.Mixing : PadJet.GroundMixing;
-                motion.push = 1f;
-                motion.life = PadJet.Life(thick); motion.lift = trench ? PadJet.Lift(thick) : PadJet.GroundLift(thick); motion.evaporation = PadJet.Evaporation(thick);
-                motion.every = trench ? PadJet.Interval(flow.Ways.Count) : PadJet.GroundInterval; motion.fire = fire;
-                if (bareSite) { motion.dust = 1f; motion.jet = TrailJet.Make(width, DustLaw.CloudSpeed * speed * pulse, 0f, air); motion.jet.mixingLoss = DustLaw.CloudMixing; motion.life = DustLaw.CloudLife; motion.lift = DustLaw.CloudLift; motion.evaporation = DustLaw.CloudThins; }
-                CapsuleTrail.Instance.Push(way.key, world, from, width, dense, false, width, motion, PlumeKind.Solid, CapsuleTrail.TrailPhase.Independent, PadJet.Expansion(motion.jet.stopRadius));
-                jetPts.Clear(); jetPts.Add(from);      // no root, only the link from the newest node
-                CapsuleTrail.Instance.TrySetHead(way.key, jetPts, width, width, dense, Color.clear, width, false);
-                if (trench && !bareSite) EngineLights.Report(-1000000 - way.key, world.bodyTransform, from, trenchFire, PadJet.LampRange(width), PadJet.LampPower * dense);
-            }
         }
 
         private void EmitGroup(TrackedGroup g, List<EngineSample> groupSamples, float aggThrottle, float sizeMultiplier)
@@ -569,7 +425,7 @@ namespace RaymarchedPlumeTrails
             Vector3 offsetDir = smoothed.sqrMagnitude > 1e-6f ? smoothed.normalized : rawDir;
 
             // WATERFALL: the smoke continues from where the flame ends. The flame's own length (read from the engine's Waterfall effect) sets the earliest point the smoke may
-            // start, and what the heat haze and the flame light wrap around. Smoothed, because the flame follows the throttle.
+            // start, and what the flame light wraps around. Smoothed, because the flame follows the throttle.
             float flameLen = 0f, flameWid = 0f;
             if (SmokeTuning.WaterfallIntegration) EngineClusterUtils.GroupFlame(groupSamples, out flameLen, out flameWid);
             g.smoothFlame += (flameLen - g.smoothFlame) * (1f - Mathf.Exp(-dt / 0.5f));
@@ -609,23 +465,6 @@ namespace RaymarchedPlumeTrails
             }
             g.smoothFactor += (targetFactor - g.smoothFactor) * (1f - Mathf.Exp(-dt / Mathf.Max(SmokeTuning.NozzleFactorEase, 0.05f)));
             float sizeFactor = g.smoothFactor;
-
-            if (SmokeTuning.HeatHaze)
-            {
-                // the hot region is a cone from the nozzle: as wide as the nozzle at the exit, widening as it mixes; fades out in thin air (no air, no refraction) and with throttle
-                float hazeD = Mathf.Max(EngineClusterUtils.NozzleSizeFactor(groupSamples, g.partIds.Count) * SmokeTuning.NozzleReferenceDiameter, 0.3f);
-                float hazeAir = Mathf.Sqrt(Mathf.Clamp01((float)vessel.atmDensity));
-                float hazeLen = Mathf.Clamp(hazeD * SmokeTuning.HeatHazeLengthDiameters, 4f, 150f);
-                float hazeR0 = hazeD * 0.5f, hazeR1 = hazeD * 1.3f;
-                if (g.smoothFlame > 0.5f)
-                {
-                    // wrap the flame that is actually on screen: a shimmer over the flame, not over the whole column
-                    hazeLen = Mathf.Clamp(g.smoothFlame * SmokeTuning.WaterfallHazeLength, hazeD * 3f, 80f);
-                    hazeR0 = Mathf.Clamp(flameWid * 0.2f, hazeD * 0.4f, 4f);
-                    hazeR1 = Mathf.Clamp(flameWid * 0.4f, hazeR0 * 1.6f, 9f);
-                }
-                HeatHazeRegistry.Report(unchecked((int)vessel.persistentId * 31 + g.id), groupSamples[0].nozzleTransform, centroid, avgForward, hazeLen, hazeR0, hazeR1, aggThrottle * hazeAir * SmokeTuning.HeatHazeStrength);
-            }
 
             // the colour of what is burning, for the glow of the trail's root and for a real light in the scene
             Color flameRgb; float lightMul;
@@ -760,7 +599,7 @@ namespace RaymarchedPlumeTrails
                 if (nozzle.kind == PlumeKind.Solid)
                     RememberSolidNozzle(nozzle, nozzleKey, capR1, nozR1, Mathf.Max(capR1 * 1.6f, 1.2f), baseD * density, flameRgb * glowK, tilt * spawnOffset);
                 Vector3 airVelocity = AirVelocityAt(vessel, nozzle.part, nozzle.position);
-                if (nozzle.kind != PlumeKind.Solid) capD1 *= PadJet.LeftBehind(Vector3.Dot(airVelocity, nozzleForward), trailNearSurface && SmokeTuning.PadSmoke);
+                if (nozzle.kind != PlumeKind.Solid) capD1 *= TrailJet.LeftBehind(Vector3.Dot(airVelocity, nozzleForward));
                 // the start radius of a trail from one nozzle is its own, not the 5 m minimum of the group trail: boosters a few metres apart would overlap into one
                 // column from the first metre (the trails still merge as they widen, like the real plumes)
                 float startRadius = Mathf.Max(capR1 * 1.6f, 1.2f);
