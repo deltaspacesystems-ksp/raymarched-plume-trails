@@ -77,7 +77,7 @@ RPT runs on Windows with KSP 1.12.x alone. The following integrations are option
 
 For a broken trail, press **Ctrl+Shift+T** in flight to save a trail dump and screenshot. Include your zipped `KSP.log`, craft, camera angle, quality preset and a screenshot with the settings window open in [a GitHub issue](https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/issues) or on [Discord](https://discord.gg/mrWnhRyV3u).
 
-[Modding guide](Docs/modding.md) · [2.0 overhaul](Docs/changelog_2.0.0.md) · [2.0.1 fixes](Docs/changelog_2.0.1.md) · [Generate the artwork](Tools/page_art.py)
+[Modding guide](Docs/modding.md) · [2.0 overhaul](Docs/changelog_2.0.0.md) · [2.0.1 fixes](Docs/changelog_2.0.1.md)
 
 ## Credits and licence
 

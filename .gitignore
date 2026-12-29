@@ -6,8 +6,7 @@ old/
 Docs/odzyskane/
 *.user
 # secrets: never committed
-Tools/spacedock.ini
-Tools/discord_webhook.txt
+Tools/
 GameData/**/PluginData/
 # local notes for other assistants
 Docs/HANDOFF_FOR_GPT.md
