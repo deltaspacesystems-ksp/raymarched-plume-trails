@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="site/assets/banner.jpg" width="100%" alt="Raymarched Plume Trails">
+  <img src="site/assets/banner.webp" width="100%" alt="Raymarched Plume Trails">
 </p>
 
 <h1 align="center"><img src="Icons/logo.png" height="32" alt=""> Raymarched Plume Trails</h1>
