@@ -1,9 +1,9 @@
 ManifestFileVersion: 0
-CRC: 288595971
+CRC: 645965920
 Hashes:
   AssetFileHash:
     serializedVersion: 2
-    Hash: 21c2f59f8933632634bde12809aefd44
+    Hash: b8c858b04d605f515c3cf4784cb52da7
   TypeTreeHash:
     serializedVersion: 2
     Hash: d6617f579a21db6914d356f34a6c9a37
@@ -15,10 +15,13 @@ ClassTypes:
   Script: {instanceID: 0}
 SerializeReferenceClassIdentifiers: []
 Assets:
+- Assets/RaymarchedPlumeTrails/WakeFlow.shader
 - Assets/RaymarchedPlumeTrails/TrailCapsules.shader
 - Assets/RaymarchedPlumeTrails/SmokeVolumeSplat.compute
-- Assets/RaymarchedPlumeTrails/PlumeCore.shader
-- Assets/RaymarchedPlumeTrails/HeatHaze.shader
+- Assets/RaymarchedPlumeTrails/ReentryPlasma.shader
+- Assets/RaymarchedPlumeTrails/AeroGas.shader
+- Assets/RaymarchedPlumeTrails/AeroHull.shader
+- Assets/RaymarchedPlumeTrails/AeroFlow.compute
 - Assets/RaymarchedPlumeTrails/SmokeComposite.shader
-- Assets/RaymarchedPlumeTrails/AltitudeMist.shader
+- Assets/RaymarchedPlumeTrails/HullShape.shader
 Dependencies: []

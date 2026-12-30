@@ -110,6 +110,16 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             return max(min(-b + s, tEnd) - max(-b - s, 0.0), 0.0);
         }
 
+        // The ray through a pixel: the unit direction in the world; depthToDistance turns an eye depth into the distance along it
+        float3 PixelRay(float2 uv, out float depthToDistance)
+        {
+            float2 p11_22 = float2(unity_CameraProjection._11, unity_CameraProjection._22);
+            float2 p13_23 = float2(unity_CameraProjection._13, unity_CameraProjection._23);
+            float3 viewDir = normalize(float3((uv * 2.0 - 1.0 - p13_23) / p11_22, 1.0));      // unity_CameraToWorld looks along +z, unlike the view matrix
+            depthToDistance = 1.0 / max(viewDir.z, 0.05);
+            return mul((float3x3)unity_CameraToWorld, viewDir);
+        }
+
         // The factor the smoke is multiplied by: the transmittance of the cloud between the camera and the smoke. The cloud is spread through the deck, so the share of
         // the deck in front of the smoke is the share of the ray's transmittance that lies in front of it (T = exp(-tau), T_front = T^share).
         float CloudInFront(float2 uv, float2 smokeUv)
@@ -121,18 +131,35 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             float cloudT = clamp(tex2D(scattererReconstructedCloud, uv).a, 0.001, 1.0);
             if (cloudT > 0.995) return 1.0;
 
-            float2 p11_22 = float2(unity_CameraProjection._11, unity_CameraProjection._22);
-            float2 p13_23 = float2(unity_CameraProjection._13, unity_CameraProjection._23);
-            float3 viewDir = normalize(float3((uv * 2.0 - 1.0 - p13_23) / p11_22, -1.0));
-            float3 d = mul((float3x3)unity_CameraToWorld, viewDir);
+            float depthToDistance;
+            float3 d = PixelRay(uv, depthToDistance);
             float3 o = _WorldSpaceCameraPos - _SmokeBodyCentre.xyz;
             // the cloud on this ray ends where the scene does (the terrain, a part), or runs on to the sky
-            float sceneDist = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uv)) / max(-viewDir.z, 0.05);
+            float sceneDist = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, uv)) * depthToDistance;
 
             float total = LengthInSphere(o, d, _PlumeCloudBand.y, sceneDist) - LengthInSphere(o, d, _PlumeCloudBand.x, sceneDist);
             if (total < 1.0) return 1.0;
             float inFront = LengthInSphere(o, d, _PlumeCloudBand.y, smokeDist) - LengthInSphere(o, d, _PlumeCloudBand.x, smokeDist);
             return lerp(1.0, pow(cloudT, saturate(inFront / total)), _PlumeCloudOcc);
+        }
+
+        float _PlumeOpacity;      // global, set from HalfResSmokeRenderer: overall smoke opacity slider
+
+        // The smoke as it is laid over the picture. cloud = what a cloud in front of it leaves of it
+        float4 LaidSmoke(float2 uv, out float2 sampledUv, out float cloud)
+        {
+            sampledUv = uv;
+            cloud = 1.0;
+            bool depthEdge;
+            float4 smoke;
+            // The resolved history is already depth-aware and full size.
+            [branch] if (all(_MainTex_TexelSize.zw == _ScreenParams.xy))
+                smoke = tex2D(_MainTex, uv);
+            else
+                smoke = SampleSmokeByDepth(uv, 0.0, sampledUv, depthEdge);
+            smoke *= _PlumeOpacity;
+            if (_PlumeCloudOcc > 0.0 && smoke.a > 1e-4) cloud = CloudInFront(uv, sampledUv);
+            return smoke * cloud;
         }
         ENDCG
 
@@ -142,9 +169,6 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
-
-            // global, set from HalfResSmokeRenderer: overall smoke opacity slider
-            float _PlumeOpacity;
 
             struct v2f
             {
@@ -163,10 +187,8 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
             fixed4 frag(v2f i) : SV_Target
             {
                 float2 sampledUv;
-                bool depthEdge;
-                float4 smoke = SampleSmokeByDepth(i.uv, 0.0, sampledUv, depthEdge) * _PlumeOpacity;
-                if (_PlumeCloudOcc > 0.0 && smoke.a > 1e-4) smoke *= CloudInFront(i.uv, sampledUv);
-                return smoke;
+                float cloud;
+                return LaidSmoke(i.uv, sampledUv, cloud);
             }
             ENDCG
         }
@@ -243,6 +265,18 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 // read where its rays went: taken at the middle of the texels the smoke trembled with the jitter wherever the history is of no use (smoke that rushes by)
                 float2 texel = abs(_MainTex_TexelSize.xy), shift = _PlumeJitter.xy * texel;
                 float4 cur = SampleSmokeByDepth(uv, shift, sampledUv, depthEdge);
+                // A moving rim can reject the entire history. Prefilter the coarse
+                // grid there so individual dithered rays don't turn into dots.
+                // Four bilinear taps give a tent filter at texel centres.
+                [branch] if (!depthEdge && _MainTex_TexelSize.z < 0.65 * _ScreenParams.x)
+                {
+                    float2 p = uv - shift;
+                    float2 h = texel * 0.5;
+                    float4 smoothCur = 0.25 * (tex2D(_MainTex, p + h) + tex2D(_MainTex, p - h)
+                        + tex2D(_MainTex, p + float2(h.x, -h.y)) + tex2D(_MainTex, p - float2(h.x, -h.y)));
+                    if (smoothCur.a == 0.0 && cur.a == 0.0) return cur;
+                    cur = lerp(cur, smoothCur, saturate(5.0 * abs(cur.a - smoothCur.a)));
+                }
                 if (_PlumeHistoryValid < 0.5) return cur;
 
                 float2 base = (floor((uv - shift) / texel) + 0.5) * texel;
@@ -297,6 +331,102 @@ Shader "RaymarchedPlumeTrails/SmokeComposite"
                 // there changes with the rocket's own motion
                 float w = _PlumeFeedback * (1.0 - miss) * (depthEdge ? 0.5 : 1.0);
                 return lerp(cur, hist, w);
+            }
+            ENDCG
+        }
+
+        // ------------------------------------------------------------------
+        // Pass 2: an empty buffer for the flames (FlameOverlay), black or white and with the depth of the scene.
+        // ------------------------------------------------------------------
+        Pass
+        {
+            Blend Off
+            ZWrite On
+
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragDepth
+            #pragma target 3.0
+
+            float _PlumeFlameBack;
+
+            float4 vert(float4 vertex : POSITION) : SV_POSITION
+            {
+                return float4(vertex.xy, 0.5, 1.0);
+            }
+
+            float4 fragDepth(float4 pos : SV_POSITION, out float depth : SV_Depth) : SV_Target
+            {
+                depth = SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, pos.xy / _ScreenParams.xy);
+                return _PlumeFlameBack;
+            }
+            ENDCG
+        }
+
+        // ------------------------------------------------------------------
+        // Pass 3: gives a flame back what the smoke has covered of it although it is not behind it.
+        //
+        // The picture holds the flame F through the whole of the smoke, F * T. Only the share s of the smoke that lies in front of the flame may cover it:
+        // F * T^s, so F * (T^s - T) is added. s = 1 (smoke well in front) changes nothing, s = 0 (flame in front of the smoke or inside it) shows all of the flame.
+        // A flame that hides what is behind it (_PlumeFlameOver, the same flames over white) takes that much of the smoke behind it away again.
+        // ------------------------------------------------------------------
+        Pass
+        {
+            Blend One One
+
+            CGPROGRAM
+            #pragma vertex vert_img
+            #pragma fragment fragFlame
+            #pragma target 3.0
+
+            sampler2D _PlumeFlame, _PlumeFlameOver;
+            float _PlumeFlameHides;
+            float4 _PlumeAux_TexelSize;
+            float4 _PlumeFlameFrom[8];     // xyz = nozzle from the camera, w = radius of the flame
+            float4 _PlumeFlameTo[8];       // xyz = end of the flame from the camera
+            float4 _PlumeFlameCover;       // x, y = the smoke begins to cover the flame / covers it wholly when it is nearer by so many radii, z = how many flames
+
+            float4 fragFlame(v2f_img i) : SV_Target
+            {
+                float3 flame = tex2D(_PlumeFlame, i.uv).rgb;
+                flame = min(max(flame, 0.0), 100.0);
+                float hidden = 0.0;
+                if (_PlumeFlameHides > 0.5) hidden = saturate(1.0 - dot(tex2D(_PlumeFlameOver, i.uv).rgb - tex2D(_PlumeFlame, i.uv).rgb, 1.0 / 3.0));
+                if (dot(flame, 1.0) + hidden <= 1e-3) return 0.0;
+                float2 sampledUv;
+                float cloud;
+                float4 smoke = LaidSmoke(i.uv, sampledUv, cloud);
+                float through = saturate(1.0 - smoke.a);
+                if (through > 0.999) return 0.0;
+
+                // the distance of the smoke: blended over four texels, one alone carries the dither of this frame
+                float2 texel = abs(_PlumeAux_TexelSize.xy);
+                float2 grid = i.uv / texel - 0.5, first = (floor(grid) + 0.5) * texel, f = frac(grid);
+                float2 aux = lerp(lerp(tex2D(_PlumeAux, first).xy, tex2D(_PlumeAux, first + float2(texel.x, 0.0)).xy, f.x),
+                                  lerp(tex2D(_PlumeAux, first + float2(0.0, texel.y)).xy, tex2D(_PlumeAux, first + texel).xy, f.x), f.y);
+                if (aux.y <= 1e-4) return 0.0;
+                float smokeAt = aux.x / aux.y;
+
+                // the flame this ray passes nearest to, and how far away it is there
+                float depthToDistance;
+                float3 ray = PixelRay(i.uv, depthToDistance);
+                float best = 1e20, flameAt = 0.0, radius = 1.0;
+                [loop] for (int n = 0; n < (int)_PlumeFlameCover.z; n++)
+                {
+                    float3 a = _PlumeFlameFrom[n].xyz, along = _PlumeFlameTo[n].xyz - a;
+                    // the closest points of the ray and of the axis
+                    float ra = dot(ray, a), rl = dot(ray, along);
+                    // seen along the axis every point of it is about as near: then the bright part counts, not the end (0.3 of the length, weight 0.05)
+                    float length2 = max(dot(along, along), 1e-4);
+                    float u = saturate((ra * rl - dot(a, along) + 0.015 * length2) / (length2 - rl * rl + 0.05 * length2));
+                    float3 p = a + along * u;
+                    float t = max(dot(p, ray), 0.0);
+                    float miss = length(p - ray * t) / _PlumeFlameFrom[n].w;
+                    if (miss < best) { best = miss; flameAt = t; radius = _PlumeFlameFrom[n].w; }
+                }
+                float inFront = smoothstep(_PlumeFlameCover.x, _PlumeFlameCover.y, (flameAt - smokeAt) / radius);
+                float shown = pow(max(through, 1e-4), inFront) - through;
+                return float4(flame * cloud * shown - smoke.rgb * hidden * shown / (1.0 - through), 0.0);
             }
             ENDCG
         }

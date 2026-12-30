@@ -73,7 +73,7 @@ namespace RaymarchedPlumeTrails
         // liquid engines too, without reopening the ascent trail to them.
         private static bool Emits(EnginePlumeProfile prof, bool forceAllEngines)
         {
-            // every engine is sampled (heat haze, the flame light); whether it leaves a TRAIL is decided per engine by SmokeTuning.TrailDensity (trail only from solid boosters)
+            // every engine is sampled (for the flame light); whether it leaves a TRAIL is decided per engine by SmokeTuning.TrailDensity (trail only from solid boosters)
             return true;
         }
 
@@ -108,6 +108,13 @@ namespace RaymarchedPlumeTrails
             // the part's switch (null without ModuleManager): read at every visit, it can be flipped at any time
             public readonly List<ModuleRaymarchedPlumeTrails> switches = new List<ModuleRaymarchedPlumeTrails>();
             public bool Off(int i) { return switches[i] != null && !switches[i].effects; }
+            // the particles of an engine without Waterfall
+            public readonly List<List<Renderer>> particles = new List<List<Renderer>>();
+            public List<Renderer> Particles(int i)
+            {
+                if (particles[i].Count == 0) ParticleFlame.Collect(parts[i], particles[i]);
+                return particles[i];
+            }
             public float[] fLen = new float[0], fWid = new float[0], fTime = new float[0];
         }
 
@@ -128,7 +135,7 @@ namespace RaymarchedPlumeTrails
             {
                 c.revision++; c.fuels.Clear();
                 c.partCount = vessel.Parts.Count;
-                c.parts.Clear(); c.engines.Clear(); c.profiles.Clear(); c.fx.Clear(); c.switches.Clear();
+                c.parts.Clear(); c.engines.Clear(); c.profiles.Clear(); c.fx.Clear(); c.switches.Clear(); c.particles.Clear();
                 foreach (Part part in vessel.Parts)
                 {
                     List<ModuleEngines> found = part.FindModulesImplementing<ModuleEngines>();
@@ -139,6 +146,7 @@ namespace RaymarchedPlumeTrails
                         c.fuels.Add(FirstFuel(found[i]));
                         c.profiles.Add(EnginePlumeProfiles.For(part, found[i]));
                         c.fx.Add(WaterfallBridge.FindModule(part, found[i]));
+                        c.particles.Add(new List<Renderer>());
                         c.switches.Add(part.FindModuleImplementing<ModuleRaymarchedPlumeTrails>());
                     }
                 }
@@ -213,23 +221,6 @@ namespace RaymarchedPlumeTrails
             return c.engines[i].maxThrust < c.maxByKind[(int)c.profiles[i].kind] * RelativeThrustThreshold;
         }
 
-        // the engines that fire downwards, as one jet: its middle, its direction, kN, kN of solid motors, the area of the nozzles over pi
-        public struct Below { public Vector3 at, along; public float thrust, solid, area; }
-        internal static Below Beneath(List<EngineSample> samples, Vector3 up)
-        {
-            Below b = default(Below);
-            for (int i = 0; i < samples.Count; i++)
-            {
-                EngineSample s = samples[i];
-                if (-Vector3.Dot(s.forward.normalized, up) < 0.5f) continue;
-                b.thrust += s.thrustKN; if (s.isSolid) b.solid += s.thrustKN;
-                b.at += s.position * s.thrustKN; b.along += s.forward.normalized * s.thrustKN;
-                b.area += 0.25f * s.nozzleDiameter * s.nozzleDiameter;
-            }
-            if (b.thrust > 0f) { b.at /= b.thrust; b.along = b.along.normalized; }
-            return b;
-        }
-
         public static List<EngineSample> GatherEngineSamples(Vessel vessel, bool forceAllEngines = false, List<EngineSample> reuse = null)
         {
             List<EngineSample> samples = reuse ?? new List<EngineSample>();
@@ -255,16 +246,15 @@ namespace RaymarchedPlumeTrails
                 bool liquidLook = SmokeTuning.SrbOnly && SmokeTuning.LiquidPlumes && !prof.IsSolid;
                 int nTransforms = Mathf.Max(1, engine.thrustTransforms.Count);
 
-                // the flame Waterfall draws for this engine (re-measured 5x a second: it follows the throttle)
+                // the flame Waterfall, or the stock game, draws for this engine (re-measured 5x a second: it follows the throttle)
                 float flameL = 0f, flameW = 0f;
-                bool real = engine.thrustTransforms.Count > 0 && EngineFlame.Size(engine.thrustTransforms[0], out flameL, out flameW);      // ours is on screen, not Waterfall's
-                if (!real && SmokeTuning.WaterfallIntegration && c.fx[ei] != null && engine.thrustTransforms.Count > 0 && engine.thrustTransforms[0] != null)
+                if (SmokeTuning.WaterfallIntegration && engine.thrustTransforms.Count > 0 && engine.thrustTransforms[0] != null)
                 {
                     if (Time.time - c.fTime[ei] > 0.2f)
                     {
                         Transform t0 = engine.thrustTransforms[0];
                         float l, w;
-                        if (WaterfallBridge.Measure(c.fx[ei], t0.position, t0.forward, out l, out w)) { c.fLen[ei] = l; c.fWid[ei] = w; }
+                        if (c.fx[ei] != null ? WaterfallBridge.Measure(c.fx[ei], t0.position, t0.forward, out l, out w) : ParticleFlame.Measure(c.Particles(ei), t0.position, t0.forward, out l, out w)) { c.fLen[ei] = l; c.fWid[ei] = w; }
                         else { c.fLen[ei] = 0f; c.fWid[ei] = 0f; }
                         c.fTime[ei] = Time.time;
                     }

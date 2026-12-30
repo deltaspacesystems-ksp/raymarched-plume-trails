@@ -44,22 +44,16 @@ namespace RaymarchedPlumeTrails
             return bi >= 0;
         }
 
-        // whether another vessel is in the way (the deck of a landing ship)
-        public static bool OnShip(Vessel own, Vector3 origin, Vector3 dir, float dist)
-        {
-            int n = Physics.RaycastNonAlloc(origin, dir, hits, dist, Mask(), QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < n; i++)
-            {
-                Part p = hits[i].collider.GetComponentInParent<Part>();
-                if (p != null && p.vessel != own) return true;
-            }
-            return false;
-        }
-
-        public static float Along(Vector3 origin, Vector3 dir, float maxDist)
+        // with the surface of the sea, which has no collider: the ray went on to the sea bed and the smoke was born under water
+        public static float Along(Vector3 origin, Vector3 dir, float maxDist, CelestialBody body)
         {
             float d; Vector3 n;
-            return Along(origin, dir, maxDist, out d, out n) ? d : -1f;
+            if (!Along(origin, dir, maxDist, out d, out n)) d = -1f;
+            if (body == null || !body.ocean) return d;
+            float down = -Vector3.Dot(dir, (Vector3)((Vector3d)origin - body.position).normalized);
+            if (down <= 0.001f) return d;
+            float sea = Mathf.Max((float)body.GetAltitude((Vector3d)origin) / down, 0.02f);
+            return sea <= maxDist && (d < 0f || sea < d) ? sea : d;
         }
     }
 }

@@ -485,12 +485,6 @@ namespace RaymarchedPlumeTrails
             bool cloudsHide = SmokeTuning.EveCloudOcclusion > 0.5f;
             if (STog(cloudsHide, "Clouds hide smoke behind them", "With EVE's raymarched clouds: smoke that is behind a cloud is covered by it, instead of lying over the cloud.") != cloudsHide)
                 SmokeTuning.EveCloudOcclusion = cloudsHide ? 0f : 1f;      // only when clicked: the advanced view has the values in between
-            GUI.enabled = ModSettings.Enabled;
-
-            Head("Engine effects");
-            SmokeTuning.HeatHaze = STog(SmokeTuning.HeatHaze, "Heat haze", "The air behind the nozzle shimmers.");
-            SmokeTuning.RealFlame = SChoice("Real flames", SmokeTuning.RealFlame, SettingsView.RealFlameNames, "A raymarched flame for the whole engine cluster in place of the Waterfall flame. Each engine also has a switch in its right-click menu.");
-            SmokeTuning.PhysicalPlumes = STog(SmokeTuning.PhysicalPlumes, "Physical flames (experimental)", "Flames with shock diamonds computed from the engine; replaces the Waterfall flame while drawn.");
             GUI.enabled = true;
 
             GUILayout.Space(14);

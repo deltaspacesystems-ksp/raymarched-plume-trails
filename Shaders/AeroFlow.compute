@@ -1,0 +1,203 @@
+// THE AIR ROUND A VESSEL AT HYPERSONIC SPEED: the Euler equations of a compressible gas on a grid that lies in the flow (second order in space, HLL fluxes).
+// The bow shock, the hot layer, the flow into the bells of the engines and the neck of the wake all come out of it. Air far away: density 1, speed 1 along +z.
+// The hull: exact points of its triangles (AeroHull.shader), and what the outside air can not reach is solid. Open bells stay open.
+#pragma only_renderers d3d11
+#pragma kernel Clear
+#pragma kernel Begin
+#pragma kernel Rest
+#pragma kernel Move
+#pragma kernel MoveSwirl
+#pragma kernel Surface
+#pragma kernel FloodX
+#pragma kernel FloodY
+#pragma kernel FloodZ
+#pragma kernel Join
+#pragma kernel Step
+#pragma kernel Dye
+#pragma kernel Swirl
+#pragma kernel Loss
+#pragma kernel Even
+#pragma kernel Free
+#pragma kernel Show
+
+#define GAMMA 1.25                     // hot air that comes apart: less than the 1.4 of cold air, the shock lies closer
+int3 _N; int _Even;                    // cells; of them in z of even size, further back they grow
+float _H, _Grow, _Dt, _Mach, _Time, _Carry;
+
+RWStructuredBuffer<uint> _Near;
+RWTexture3D<uint> _Air;                // 0 not reached yet, 1 air, 2 wall
+RWTexture3D<float4> _HullOut; Texture3D<float4> _Hull;            // away from the surface (xyz), distance in cells or -1 inside
+RWTexture3D<float4> _FlowOut; Texture3D<float4> _Flow;            // density, speed
+RWTexture3D<float> _PressOut; Texture3D<float> _Press;
+RWTexture3D<float2> _DyeOut; Texture3D<float2> _DyeIn; float _Rear; SamplerState sampler_linear_clamp;
+RWTexture3D<float4> _ShowOut;
+
+float Far() { return 1.0 / (GAMMA * _Mach * _Mach); }
+bool Out(int3 c) { return any(c < 0) || any(c >= _N); }
+uint At(int3 c) { return c.x + _N.x * (c.y + _N.y * c.z); }
+float Dz(int k) { return _H * exp2(log2(abs(_Grow)) * max(k - _Even, 0)); }
+
+[numthreads(256, 1, 1)] void Clear(uint i : SV_DispatchThreadID) { _Near[i] = 0xffffffff; }
+
+[numthreads(4, 4, 4)] void Begin(uint3 c : SV_DispatchThreadID) { _FlowOut[c] = float4(1, 0, 0, 1); _PressOut[c] = Far(); _DyeOut[c] = 0; }
+
+[numthreads(4, 4, 4)] void Surface(uint3 id : SV_DispatchThreadID)
+{
+    int3 c = id; float best = 99.0; float3 away = 0.0;
+    if (c.z < _Even + 2)
+    [loop] for (int z = -2; z <= 2; z++) [loop] for (int y = -2; y <= 2; y++) [loop] for (int x = -2; x <= 2; x++)
+    {
+        int3 q = c + int3(x, y, z); if (Out(q) || q.z >= _Even) continue;
+        uint key = _Near[At(q)]; if (key == 0xffffffff) continue;
+        float3 p = float3(x, y, z) + (float3((key >> 14) & 127, (key >> 7) & 127, key & 127) + 0.5) / 128.0 - 0.5; float d = max(length(p), 1e-3);
+        best = min(best, d); away -= p / (d * d * d * d);
+    }
+    _HullOut[c] = float4(dot(away, away) > 1e-12 ? normalize(away) : float3(0, 0, -1), best);
+    // 0.5 closes a wall of exact points; these lie up to an eighth of a cell apart, and one open cell would fill the tank with hot air
+    _Air[c] = best < 0.58 ? 2 : (any(c == 0) || any(c == _N - 1)) ? 1 : 0;
+}
+
+// the outside air runs along every row, there and back
+void Run(int3 c, int3 step, int n) { uint on = 0; [loop] for (int i = 0; i < n; i++) { uint a = _Air[c]; on = a == 2 ? 0 : a == 1 ? 1 : on; _Air[c] = a == 0 ? on : a; c += step; } }
+[numthreads(8, 8, 1)] void FloodX(uint3 i : SV_DispatchThreadID) { if (any((int2)i.xy >= _N.yz)) return; Run(int3(0, i.xy), int3(1, 0, 0), _N.x); Run(int3(_N.x - 1, i.xy), int3(-1, 0, 0), _N.x); }
+[numthreads(8, 8, 1)] void FloodY(uint3 i : SV_DispatchThreadID) { if (any((int2)i.xy >= _N.xz)) return; Run(int3(i.x, 0, i.y), int3(0, 1, 0), _N.y); Run(int3(i.x, _N.y - 1, i.y), int3(0, -1, 0), _N.y); }
+[numthreads(8, 8, 1)] void FloodZ(uint3 i : SV_DispatchThreadID) { if (any((int2)i.xy >= _N.xy)) return; Run(int3(i.xy, 0), int3(0, 0, 1), _N.z); Run(int3(i.xy, _N.z - 1), int3(0, 0, -1), _N.z); }
+[numthreads(4, 4, 4)] void Join(uint3 c : SV_DispatchThreadID) { float4 h = _Hull[c]; if (_Air[c] != 1) h.w = -1.0; _HullOut[c] = h; }
+
+struct Gas { float r; float3 u; float p; };
+Gas Mirror(Gas g, float3 n) { g.u -= 2.0 * dot(g.u, n) * n; return g; }
+bool Solid(int3 c) { c = clamp(c, 0, _N - 1); return _Hull[c].w < 0.0; }
+Gas Load(int3 c)
+{
+    Gas g; if (c.z < 0) { g.r = 1; g.u = float3(0, 0, 1); g.p = Far(); return g; }
+    c = clamp(c, 0, _N - 1); float4 f = _Flow[c]; g.r = f.x; g.u = f.yzw; g.p = _Press[c]; return g;
+}
+float Min(float a, float b) { return a * b <= 0.0 ? 0.0 : abs(a) < abs(b) ? a : b; }
+float3 Min(float3 a, float3 b) { return float3(Min(a.x, b.x), Min(a.y, b.y), Min(a.z, b.z)); }
+// g half a cell towards the next one (way 1) or the one before (-1)
+Gas Lean(Gas a, Gas g, Gas b, float way) { Gas o; way *= 0.5; o.r = g.r + way * Min(g.r - a.r, b.r - g.r); o.u = g.u + way * Min(g.u - a.u, b.u - g.u); o.p = g.p + way * Min(g.p - a.p, b.p - g.p); return o; }
+struct Flux { float r; float3 m; float e; };
+Flux Hll(Gas a, Gas b, float3 n)
+{
+    float ua = dot(a.u, n), ub = dot(b.u, n), ca = sqrt(GAMMA * a.p / a.r), cb = sqrt(GAMMA * b.p / b.r);
+    float sa = min(min(ua - ca, ub - cb), 0.0), sb = max(max(ua + ca, ub + cb), 0.0), w = 1.0 / max(sb - sa, 1e-6);
+    float ea = a.p / (GAMMA - 1.0) + 0.5 * a.r * dot(a.u, a.u), eb = b.p / (GAMMA - 1.0) + 0.5 * b.r * dot(b.u, b.u); Flux f;
+    f.r = (sb * a.r * ua - sa * b.r * ub + sa * sb * (b.r - a.r)) * w;
+    f.m = (sb * (a.r * ua * a.u + a.p * n) - sa * (b.r * ub * b.u + b.p * n) + sa * sb * (b.r * b.u - a.r * a.u)) * w;
+    f.e = (sb * (ea + a.p) * ua - sa * (eb + b.p) * ub + sa * sb * (eb - ea)) * w; return f;
+}
+
+[numthreads(4, 4, 4)] void Step(uint3 id : SV_DispatchThreadID)
+{
+    int3 c = id; if (Out(c)) return;
+    Gas g = Load(c); float4 hull = _Hull[c]; if (hull.w < 0.0) { _FlowOut[c] = float4(1, 0, 0, 0); _PressOut[c] = Far(); return; }
+    float mass = 0.0, heat = 0.0; float3 push = 0.0;
+    [unroll] for (int a = 0; a < 3; a++)
+    {
+        int3 e = int3(a == 0, a == 1, a == 2); Gas m2, m1, p1, p2;
+        // a wall gives back what comes to it, with the slope of the real surface
+        bool wm = Solid(c - e), wp = Solid(c + e);
+        if (wm) m1 = Mirror(g, hull.xyz); else m1 = Load(c - e);
+        if (wp) p1 = Mirror(g, hull.xyz); else p1 = Load(c + e);
+        if (wm || Solid(c - 2 * e)) m2 = m1; else m2 = Load(c - 2 * e);
+        if (wp || Solid(c + 2 * e)) p2 = p1; else p2 = Load(c + 2 * e);
+        Flux lo = Hll(Lean(m2, m1, g, 1.0), Lean(m1, g, p1, -1.0), e), hi = Hll(Lean(m1, g, p1, 1.0), Lean(g, p1, p2, -1.0), e);
+        float k = _Dt / (a == 2 ? Dz(c.z) : _H);
+        mass += k * (lo.r - hi.r); push += k * (lo.m - hi.m); heat += k * (lo.e - hi.e);
+    }
+    float r = max(g.r + mass, 1e-3); float3 u = (g.r * g.u + push) / r; float E = g.p / (GAMMA - 1.0) + 0.5 * g.r * dot(g.u, g.u) + heat;
+    u *= min(1.0, 1.3 / max(length(u), 1e-5));
+    float p = clamp((GAMMA - 1.0) * (E - 0.5 * r * dot(u, u)), 1e-4 * r, 0.16 * r);      // no hotter than air brought to rest
+    if (!(r < 50.0) || !(p < 50.0)) { r = 1.0; u = float3(0, 0, 1); p = Far(); }
+    _FlowOut[c] = float4(r, u); _PressOut[c] = p;
+}
+
+// what the hull gives to the air that brushes it: carried along with big steps, so the streaks run fast while the flow itself stands
+float Hash(float3 p) { p = frac(p * 0.3183099 + 0.1); p *= 17.0; return frac(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float Noise(float3 x)
+{
+    float3 i = floor(x), f = frac(x); f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(lerp(Hash(i), Hash(i + float3(1, 0, 0)), f.x), lerp(Hash(i + float3(0, 1, 0)), Hash(i + float3(1, 1, 0)), f.x), f.y), lerp(lerp(Hash(i + float3(0, 0, 1)), Hash(i + float3(1, 0, 1)), f.x), lerp(Hash(i + float3(0, 1, 1)), Hash(i + 1.0), f.x), f.y), f.z);
+}
+float ToCell(float z) { float e = _Even * _H; return z <= e ? z / _H : _Even + log(1.0 + (z - e) * (_Grow - 1.0) / _H) / log(_Grow); }
+float ToMetres(float k) { return k <= _Even ? k * _H : _Even * _H + _H * (exp2(log2(abs(_Grow)) * (k - _Even)) - 1.0) / (_Grow - 1.0); }
+
+// THE SWIRLS on a grid of half the points: what the real speed differs from the steady one. A parcel keeps the momentum of the place it comes from; where a hot stream lies
+// beside the outside air that alone makes the border between them roll up. Then the divergence is taken out (Stam).
+RWTexture3D<float4> _SwirlOut; Texture3D<float4> _Swirl; RWTexture3D<float> _EvenOut; Texture3D<float> _EvenIn; int3 _M; float _Rough;
+float3 Place(int3 c) { return float3((c.xy + 0.5) * 2.0 * _H, ToMetres(2.0 * c.z + 1.0)); }
+float3 Uv(float3 at) { return float3(at.xy / _H, ToCell(max(at.z, 0.0))) / _N; }
+float3 Mean(float3 at) { return at.z < 0.0 ? float3(0, 0, 1) : _Flow.SampleLevel(sampler_linear_clamp, Uv(at), 0).yzw; }
+float3 Extra(float3 at) { return at.z < 0.0 ? 0.0 : _Swirl.SampleLevel(sampler_linear_clamp, Uv(at), 0).xyz; }
+bool Wall(int3 c) { return _Hull[clamp(2 * c + 1, 0, _N - 1)].w < 0.0; }
+float Hot(int3 f) { return _Press[f] / max(_Flow[f].x, 1e-3) / ((GAMMA - 1.0) / (2.0 * GAMMA) + Far()); }
+
+[numthreads(4, 4, 4)] void Swirl(uint3 id : SV_DispatchThreadID)
+{
+    int3 c = id, f = 2 * c + 1; if (any(c >= _M)) return; if (Wall(c)) { _SwirlOut[c] = 0.0; return; }
+    float3 at = Place(c), u = Mean(at), v = Extra(at), steady = at - _Carry * Mean(at - 0.5 * _Carry * u), mid = at - 0.5 * _Carry * (u + v), from = at - _Carry * (Mean(mid) + Extra(mid));
+    float3 now = Extra(from) + clamp(Mean(from) - Mean(steady), -0.3, 0.3);
+    // the hull is rough and the flow behind it is never still: small pushes, the swirls grow out of them
+    float near = saturate(1.6 - 0.3 * _Hull[min(f, _N - 1)].w); float3 q = float3(c) * 0.31 + float3(0, 0, -_Time * 9.0);
+    now += _Rough * near * (float3(Noise(q), Noise(q + 31.7), Noise(q + 73.1)) - 0.5);
+    float size = length(now); now *= min(1.0, 0.45 / max(size, 1e-4)) * 0.996 * smoothstep(0.02, 0.10, Hot(min(f, _N - 1)));
+    _SwirlOut[c] = float4(now, 0.0);
+}
+[numthreads(4, 4, 4)] void Rest(uint3 c : SV_DispatchThreadID) { _SwirlOut[c] = 0.0; }
+
+// a grid of another size takes over the flow: its place in the old one (shift in metres, cell of the old; cells of the old, even ones)
+float4 _WasAt, _WasSize;
+float3 WasUv(float3 at, out bool inside)
+{
+    at += _WasAt.xyz; float e = _WasSize.w * _WasAt.w, k = at.z <= e ? at.z / _WasAt.w : _WasSize.w + log(1.0 + (at.z - e) * (_Grow - 1.0) / _WasAt.w) / log(_Grow);
+    float3 uv = float3(at.xy / _WasAt.w, k) / _WasSize.xyz; inside = all(uv > 0.0) && all(uv < 1.0); return uv;
+}
+[numthreads(4, 4, 4)] void Move(uint3 id : SV_DispatchThreadID)
+{
+    bool inside; float3 uv = WasUv(float3((id.xy + 0.5) * _H, ToMetres(id.z + 0.5)), inside);
+    _FlowOut[id] = inside ? _Flow.SampleLevel(sampler_linear_clamp, uv, 0) : float4(1, 0, 0, 1); _PressOut[id] = inside ? _Press.SampleLevel(sampler_linear_clamp, uv, 0) : Far(); _DyeOut[id] = inside ? _DyeIn.SampleLevel(sampler_linear_clamp, uv, 0) : 0.0;
+}
+[numthreads(4, 4, 4)] void MoveSwirl(uint3 id : SV_DispatchThreadID) { bool inside; float3 uv = WasUv(Place(id), inside); _SwirlOut[id] = inside ? _Swirl.SampleLevel(sampler_linear_clamp, uv, 0) : 0.0; }
+
+float Depth(int k) { k = clamp(k, 0, _M.z - 1); return ToMetres(2.0 * k + 2.0) - ToMetres(2.0 * k); }
+float3 V(int3 c) { return any(c < 0) || any(c >= _M) ? 0.0 : _Swirl[c].xyz; }
+[numthreads(4, 4, 4)] void Loss(uint3 id : SV_DispatchThreadID)
+{
+    int3 c = id, e = int3(1, 0, 0); if (any(c >= _M)) return;
+    // neighbours drift apart in every other cell on such a grid (fine stripes): a little of the mean holds them together
+    float3 mean = (V(c + e.xyy) + V(c - e.xyy) + V(c + e.yxy) + V(c - e.yxy) + V(c + e.yyx) + V(c - e.yyx)) / 6.0;
+    _SwirlOut[c] = float4(lerp(V(c), mean, 0.35), (V(c + e.xyy).x - V(c - e.xyy).x + V(c + e.yxy).y - V(c - e.yxy).y) / (4.0 * _H) + (V(c + e.yyx).z - V(c - e.yyx).z) / (2.0 * Depth(c.z))); _EvenOut[c] = 0.0;
+}
+float P(int3 c, float own) { return any(c < 0) || any(c >= _M) ? 0.0 : Wall(c) ? own : _EvenIn[c]; }
+[numthreads(4, 4, 4)] void Even(uint3 id : SV_DispatchThreadID)
+{
+    int3 c = id, e = int3(1, 0, 0); if (any(c >= _M)) return; float own = _EvenIn[c], a = 1.0 / (4.0 * _H * _H), b = Depth(c.z); b = 1.0 / (b * b);
+    _EvenOut[c] = ((P(c + e.xyy, own) + P(c - e.xyy, own) + P(c + e.yxy, own) + P(c - e.yxy, own)) * a + (P(c + e.yyx, own) + P(c - e.yyx, own)) * b - _Swirl[c].w) / (4.0 * a + 2.0 * b);
+}
+[numthreads(4, 4, 4)] void Free(uint3 id : SV_DispatchThreadID)
+{
+    int3 c = id, e = int3(1, 0, 0); if (any(c >= _M)) return; float own = _EvenIn[c]; if (Wall(c)) { _SwirlOut[c] = 0.0; return; }
+    _SwirlOut[c] = float4(_Swirl[c].xyz - float3((P(c + e.xyy, own) - P(c - e.xyy, own)) / (4.0 * _H), (P(c + e.yxy, own) - P(c - e.yxy, own)) / (4.0 * _H), (P(c + e.yyx, own) - P(c - e.yyx, own)) / (2.0 * Depth(c.z))), 0.0);
+}
+
+// streaks and heat, carried by the flow with its swirls
+[numthreads(4, 4, 4)] void Dye(uint3 id : SV_DispatchThreadID)
+{
+    int3 c = id; if (Out(c)) return; float4 hull = _Hull[c]; if (hull.w < 0.0) { _DyeOut[c] = 0.0; return; }
+    float3 at = float3((c.xy + 0.5) * _H, ToMetres(c.z + 0.5)), mid = at - 0.5 * _Carry * (_Flow[c].yzw + Extra(at)), from = at - _Carry * (Mean(mid) + Extra(mid));
+    float steady = saturate(Hot(c)); float2 was = from.z < 0.0 ? float2(0.0, steady) : _DyeIn.SampleLevel(sampler_linear_clamp, Uv(from), 0);
+    if (hull.w < 1.9) { float n = Noise(float3(c * 0.23) + float3(0, 0, _Time * 11.0)) * 0.65 + Noise(float3(c * 0.55) + float3(0, 0, _Time * 19.0)) * 0.35; was.x = max(was.x, saturate(4.2 * (n - 0.38))); }
+    // beside the vessel the heat is that of the flow; further back it is what has been carried there and mixed
+    float free = smoothstep(0.0, 0.35, (c.z - _Rear) / (float)(_N.z - _Rear));
+    _DyeOut[c] = float2(was.x * 0.999, lerp(was.y, steady, lerp(0.5, 0.004, free)));
+}
+
+// for the picture: heat 0..1, density, streaks, 1 = air. Next to the hull its cells take the gas beside them, or it would have a dark skin
+[numthreads(4, 4, 4)] void Show(uint3 id : SV_DispatchThreadID)
+{
+    int3 c = id; if (Out(c)) return;
+    if (_Hull[c].w >= 0.0) { float4 f = _Flow[c]; float2 d = _DyeIn[c]; _ShowOut[c] = float4(d.y, f.x, d.x, 1.0); return; }
+    float4 sum = 0.0;
+    [loop] for (int i = 0; i < 27; i++) { int3 q = c + int3(i % 3, i / 3 % 3, i / 9) - 1; if (Out(q) || _Hull[q].w < 0.0) continue; float4 f = _Flow[q]; float2 d = _DyeIn[q]; sum += float4(d.y, f.x, d.x, 1.0); }
+    _ShowOut[c] = sum.w > 0.0 ? float4(sum.xyz / sum.w, 0.0) : 0.0;
+}

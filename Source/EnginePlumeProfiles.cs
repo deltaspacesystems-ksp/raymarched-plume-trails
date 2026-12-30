@@ -17,12 +17,7 @@ namespace RaymarchedPlumeTrails
         public float trailScale = 1f;     // x the density of the trail this engine leaves (0 = none)
         public float visibilityMul = 1f;  // extra x on top of the kind's visibility
         public float waterFrac = -1f;     // mass fraction of H2O in the exhaust; < 0 = kind default
-        public float dilution = -1f;
-        // physical plume inputs (0 = the propellant's typical value): chamber pressure (Pa), nozzle area ratio, exit diameter (m)
-        public float chamberPressure, expansionRatio, exitDiameter;
-        public float bellRadius = -1f;    // of the real flame (EngineFlame): the exit of the bell in the model (m); 0 = never a real flame, < 0 = not listed
-        public NozzleType nozzle = NozzleType.Bell;   // bell | conical | aerospike
-        public float exitHalfAngle;                    // degrees, 0 = the nozzle type's typical value      // dilution (parcel mass / exhaust mass) out to which the plume stays visible; < 0 = kind default
+        public float dilution = -1f;       // (parcel mass / exhaust mass) out to which the plume stays visible; < 0 = kind default
 
         // Colour of the flame as it lights the surroundings, and how strongly (hydrogen burns almost invisibly).
         public Color FlameColor
@@ -132,12 +127,6 @@ namespace RaymarchedPlumeTrails
     //       visibility = 1                   // extra x on the kind's visibility
     //       waterFrac = 0.28                 // H2O mass fraction of the exhaust
     //       dilution = 45                    // how far the plume is diluted by air and still seen
-    //       chamberPressure = 20             // MPa (physical plume)
-    //       expansionRatio = 69              // nozzle exit / throat area
-    //       exitDiameter = 2.4               // m
-    //       nozzle = bell                    // bell | conical | aerospike (decides the angle at the nozzle lip and altitude compensation)
-    //       exitAngle = 12                   // nozzle exit half-angle, degrees (default: bell 10, conical 15, aerospike 0)
-    //       bellRadius = 0.6                 // m, of the bell in the model before scaling: the engine burns with a real flame (EngineFlame); 0 = never
     //   }
     //
     // Nodes that select the same engine are MERGED, not replaced. A key set in several of them takes the value of the most specific one
@@ -147,16 +136,14 @@ namespace RaymarchedPlumeTrails
         private static readonly string[] SelectorKeys = { "part", "engineID", "forKind" };
         private static readonly string[] ValueKeys =
         {
-            "plume", "sizeScale", "densityScale", "trailScale", "visibility", "waterFrac", "dilution",
-            "chamberPressure", "expansionRatio", "exitDiameter", "exitAngle", "nozzle", "bellRadius"
+            "plume", "sizeScale", "densityScale", "trailScale", "visibility", "waterFrac", "dilution"
         };
 
         // What one RPT_ENGINE node says; a field is set only when the node holds that key.
         private class Override
         {
             public PlumeKind? kind;
-            public float? sizeScale, densityScale, trailScale, visibility, waterFrac, dilution, chamberPressureMPa, expansionRatio, exitDiameter, exitAngle, bellRadius;
-            public NozzleType? nozzle;
+            public float? sizeScale, densityScale, trailScale, visibility, waterFrac, dilution;
 
             public void ApplyTo(EnginePlumeProfile p)
             {
@@ -167,12 +154,6 @@ namespace RaymarchedPlumeTrails
                 if (visibility.HasValue) p.visibilityMul = visibility.Value;
                 if (waterFrac.HasValue) p.waterFrac = waterFrac.Value;
                 if (dilution.HasValue) p.dilution = dilution.Value;
-                if (chamberPressureMPa.HasValue) p.chamberPressure = chamberPressureMPa.Value * 1e6f;
-                if (expansionRatio.HasValue) p.expansionRatio = expansionRatio.Value;
-                if (exitDiameter.HasValue) p.exitDiameter = exitDiameter.Value;
-                if (exitAngle.HasValue) p.exitHalfAngle = exitAngle.Value;
-                if (nozzle.HasValue) p.nozzle = nozzle.Value;
-                if (bellRadius.HasValue) p.bellRadius = Mathf.Max(bellRadius.Value, 0f);
             }
         }
 
@@ -239,18 +220,6 @@ namespace RaymarchedPlumeTrails
             o.visibility = Parse(n, "visibility");
             o.waterFrac = Parse(n, "waterFrac");
             o.dilution = Parse(n, "dilution");
-            o.chamberPressureMPa = Parse(n, "chamberPressure");
-            o.expansionRatio = Parse(n, "expansionRatio");
-            o.exitDiameter = Parse(n, "exitDiameter");
-            o.exitAngle = Parse(n, "exitAngle");
-            o.bellRadius = Parse(n, "bellRadius");
-            string nz = n.GetValue("nozzle");
-            if (!string.IsNullOrEmpty(nz))
-            {
-                try { o.nozzle = (NozzleType)Enum.Parse(typeof(NozzleType), nz.Trim(), true); }
-                catch { Warn(origin, "unknown nozzle '" + nz + "' (bell | conical | aerospike)"); }
-            }
-
             string[] parts = n.GetValues("part");
             string forKind = n.GetValue("forKind");
             if (parts.Length > 0)
@@ -313,8 +282,6 @@ namespace RaymarchedPlumeTrails
             if (cache.TryGetValue(cacheKey, out p)) return p;
 
             p = Classify(engine, fuels);
-            string lk = key.ToLowerInvariant();
-            if (lk.Contains("aerospike") || lk.Contains("linearspike") || lk.Contains("plug")) p.nozzle = NozzleType.Aerospike;
 
             // from the general to the specific: everything of the automatic kind, the part, that engine of the part
             bool overridden = false;

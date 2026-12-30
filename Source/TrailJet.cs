@@ -67,6 +67,10 @@ namespace RaymarchedPlumeTrails
             return (float)((r * r * r - rs * rs * rs) / (3.0 * EntrainmentRate * speed * r0 * r0));
         }
 
+        // The share of the trail that stays in the air when a rocket flies into its own exhaust (into = its speed along the exhaust, m/s: a landing burn). In full it
+        // hid the rocket that lands.
+        public static float LeftBehind(float into) { return 1f - 0.88f * Math.Max(0f, Math.Min((into - 2f) / 10f, 1f)); }
+
         // THE HANDOFF of nozzles standing 'spacing' apart to their common column, the LATER of two moments: a strand (born smokeRadius wide) has widened to 0.6 of the
         // spacing, and the jet has run ten spacings. A width it never reaches does not count; if it never runs ten spacings (our jet stops), the strands stay apart for
         // HandoffMax. Kept between HandoffMin and HandoffMax seconds.

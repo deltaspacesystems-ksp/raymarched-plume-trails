@@ -18,6 +18,14 @@ namespace RaymarchedPlumeTrails
         public float Deep { get; private set; }      // half of the vessel along the flow (m)
         public Texture Shape { get { return shape; } }
 
+        // the bounds of a mesh in the frame of 'root'
+        internal static Bounds InFrame(Transform root, Renderer r, Bounds mesh)
+        {
+            Matrix4x4 m = root.worldToLocalMatrix * r.transform.localToWorldMatrix; Bounds b = new Bounds(m.MultiplyPoint3x4(mesh.center), Vector3.zero);
+            for (int i = 0; i < 8; i++) b.Encapsulate(m.MultiplyPoint3x4(mesh.center + Vector3.Scale(mesh.extents, new Vector3(i % 2 * 2 - 1, i / 2 % 2 * 2 - 1, i / 4 * 2 - 1))));
+            return b;
+        }
+
         public HullShape(Shader shader) { mat = new Material(shader); }
 
         public void Frame(Transform t, out Vector3 along, out Vector3 side, out Vector3 over) { along = t.TransformDirection(air); side = t.TransformDirection(across); over = t.TransformDirection(up); }

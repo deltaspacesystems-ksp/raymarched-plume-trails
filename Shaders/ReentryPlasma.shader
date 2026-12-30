@@ -52,7 +52,7 @@ Shader "RaymarchedPlumeTrails/ReentryPlasma"
                 return o;
             }
 
-            // See ColdVapour.shader; the plasma flies with its vessel
+            // the plasma flies with its vessel
             float4x4 _PlumeReprojView, _PlumeBefore;
             float2 ScreenStep(float3 now, float3 before)
             {
@@ -105,9 +105,9 @@ Shader "RaymarchedPlumeTrails/ReentryPlasma"
             {
                 float2 place = across / (float2(_ReAcross.w, _ReUp.w) + WAKE_OPENING * behind);
                 float2 cell = clamp(place * 0.5 + 0.5, 0.5 / WAKE_CELLS, 1.0 - 0.5 / WAKE_CELLS);
-                // The step before and the present one fade into each other, and both move on with the air. The same gas lies a slice further back in the present one
-                float depth = behind / _ReFlow.w * (WAKE_DEEP - 2.0) + 1.0 - _ReLook.z, n = floor(depth), part = depth - n;
-                float was = lerp(Slice(_ReWakeBefore, cell, n), Slice(_ReWakeBefore, cell, n + 1.0), part), is_ = lerp(Slice(_ReWakeNow, cell, n + 1.0), Slice(_ReWakeNow, cell, n + 2.0), part);
+                // Follow the same parcel over the four slices of a WakeFlow step.
+                float depth = behind / _ReFlow.w * (WAKE_DEEP - 5.0) - 4.0 * _ReLook.z, n = floor(depth), part = depth - n;
+                float was = lerp(Slice(_ReWakeBefore, cell, n), Slice(_ReWakeBefore, cell, n + 1.0), part), is_ = lerp(Slice(_ReWakeNow, cell, n + 4.0), Slice(_ReWakeNow, cell, n + 5.0), part);
                 return lerp(was, is_, _ReLook.z);
             }
 
@@ -121,23 +121,35 @@ Shader "RaymarchedPlumeTrails/ReentryPlasma"
                     // the shock: a thin skin, sharp outside, fading inwards; hot where the air meets it head on
                     float inward = max(-s.shock, 0.0), outward = max(s.shock, 0.0) / r, depth = r * 0.09 + 0.035 * s.past;
                     float edge = exp(-outward / 0.02 - inward / depth - s.past / (0.35 * size + 1.5 * r)) * s.room / depth, power = s.head * s.head * (0.35 + 2.4 * s.lead * s.lead);
-                    float shock = edge * power, rim = edge * (0.03 + 0.30 * s.head), halo = s.shock > 0.0 ? exp(-outward / 0.35) * power / r : 0.0;
+                    // The shock weakens beside the hull and behind it, or its rim follows the surface to the end of the box. No sudden end: that left horns.
+                    float beside = max(s.gap, 0.0) / r, nose = exp(-0.9 * beside * beside) * (1.0 - smoothstep(0.0, 4.0 * r, behind));
+                    float shock = edge * power * nose, rim = edge * 0.3 * s.head * nose;
+                    float halo = exp(-outward / 0.35 - inward / depth) * power * nose / r;
                     glow = (_ReHot.rgb + 0.15) * (shock * 0.7) + lerp(_ReHot.rgb, _ReShock.rgb, 0.7) * (rim * 0.9) + _ReShock.rgb * (halo * 0.4);
-                    cover = 0.12 * shock;
+                    // the air between the shock and the hull is hot too: without it there was a dark gap between the shock and the wake
+                    float layer = (1.0 - exp(-inward / (0.12 * r))) * exp(-1.6 * beside * beside - s.past / (0.5 * size + 3.0 * r)) * (1.0 - smoothstep(0.0, 6.0 * r, behind)) * step(0.0, s.gap) * s.room / r;
+                    glow += lerp(_ReHot.rgb, _ReWarm.rgb, saturate(s.past / (4.0 * r))) * (0.55 * layer);
+                    cover = 0.12 * shock + 0.05 * layer;
                 }
-                // the hot air on the hull and what runs off its edge in a sheet that blurs on its way; between the sheets, in the shadow of the hull, it is darker
-                float side = s.gap / s.sheet, sheet = exp(-side * side - behind / (0.30 * _ReFlow.w)) / s.sheet;
-                float inner = smoothstep(0.0, 1.0, -s.gap / s.width) / s.width * smoothstep(0.0, 1.5 * size, behind);
-                float veil = (0.8 * sheet * (0.12 + 0.88 * torn) + 0.75 * inner) * exp(-behind / (0.45 * _ReFlow.w)) * (1.0 - smoothstep(0.6, 1.0, behind / _ReFlow.w));
+                // Beyond the hull only transported heat emits. A permanent
+                // shell around the wake read as a second hollow cylinder.
+                float side = s.gap / s.sheet;
+                float sheet = exp(-side * side) / s.sheet;
+                float plume = exp(-max(side, 0.0) * max(side, 0.0) * 0.5) / s.width;
+                float veil = lerp(0.12 * sheet, 1.6 * plume, torn) * exp(-behind / (0.40 * _ReFlow.w));
                 float heat = 0.0;
                 if (torn > 0.0 && veil * r > 1e-4) heat = FlowHeat(p.xy, behind);
+                // the flow is born on the outline of the hull; the hot core inside it closes behind the hull and only then breaks up into streaks
+                heat = max(heat, 0.62 * exp(-behind / (0.16 * _ReFlow.w)) * smoothstep(0.35, -0.35, side));
                 veil *= smoothstep(0.0, 0.1 * r, -s.shock);
-                veil *= lerp(0.55 * _ReLook.w * s.head, 0.04 + 2.4 * heat * heat / (0.35 + heat), torn);      // the hot cores of the vortices stand out of the thin rest
+                veil *= lerp(0.55 * _ReLook.w * s.head, 2.4 * heat * heat / (0.35 + heat), torn);
                 // its outside has cooled first, and thin air glows in the colour of the outside
                 float3 tone = lerp(_ReHot.rgb, _ReWarm.rgb, smoothstep(0.0, 0.15 * _ReFlow.w, behind));
                 tone = lerp(tone, _ReCool.rgb, saturate(0.8 * smoothstep(0.0, 1.5, side) + 0.35 * _ReLook.y - 0.5 * saturate(heat - 0.5)));
                 glow += (tone + _ReStreak.rgb * (0.8 * torn * saturate(1.3 * heat - 0.6) * smoothstep(-0.8, 0.6, side))) * (2.6 * veil);
-                return float4(glow, (cover + 0.18 * veil) * _ReStreak.a);
+                // Let the hot core break up before the end of the proxy.
+                float fade = 1.0 - smoothstep(0.35, 0.95, behind / _ReFlow.w + 0.08 * (0.5 - saturate(heat)));
+                return float4(glow, (cover + 0.18 * veil) * _ReStreak.a) * fade;
             }
 
             struct FragOut { fixed4 col : SV_Target0; float4 aux : SV_Target1; };

@@ -3,8 +3,8 @@ using UnityEngine;
 
 namespace RaymarchedPlumeTrails
 {
-    // The light of the engine flames as the smoke and the mist see it. No Unity light is created: nothing in the scene (the ground, the ocean,
-    // the rocket) is lit by this mod, the values only go to our shaders. Same reporting pattern as HeatHazeRegistry: a group reports every
+    // The light of the engine flames as the smoke sees it. No Unity light is created: nothing in the scene (the ground, the ocean,
+    // the rocket) is lit by this mod, the values only go to our shaders. A group reports every
     // tick, what nobody reported for a moment is forgotten.
 #if !EXPLOSIONS_ONLY
     [KSPAddon(KSPAddon.Startup.Flight, false)]

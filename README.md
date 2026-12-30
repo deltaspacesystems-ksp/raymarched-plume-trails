@@ -25,10 +25,6 @@
   <a href="Docs/changelog_2.0.1.md">Changelog</a>
 </p>
 
-## In development
-
-The new **Pad Smoke** model lets exhaust spread and rise in overlapping clouds as it leaves the launch pad. Smoke drawing order once again follows the cloud settings. These changes are still being tested and are separate from the 2.0.1 download.
-
 ## What's new in 2.0.1
 
 - **Smoke rendering** · The shader bundle now ships uncompressed to address a loading error on KSP Retooled.
@@ -41,7 +37,7 @@ RPT draws smoke as a three-dimensional volume on the GPU. Sunlight, skylight and
 
 | Flight phase | What changes |
 | --- | --- |
-| **Ignition** | Each solid booster starts a trail at its own nozzle. Engine light illuminates the smoke at night. |
+| **Ignition** | Each engine starts a trail at its own nozzle. Engine light illuminates the smoke at night. |
 | **Ascent** | The exhaust slows in the air. Trails widen, merge and cast a shadow on the ground. Smoke thins with altitude and stops forming at 25 km by default. |
 | **Burnout** | Spent boosters give off a faint wisp. The column they leave behind keeps spreading and drifting through layers of wind. |
 
@@ -49,7 +45,7 @@ RPT draws smoke as a three-dimensional volume on the GPU. Sunlight, skylight and
 
 1. Download the mod ZIP from [GitHub Releases](https://github.com/deltaspacesystems-ksp/raymarched-plume-trails/releases/latest) or [SpaceDock](https://spacedock.info/mod/4618).
 2. Merge its `GameData` folder into your KSP directory. Check that you have `GameData/RaymarchedPlumeTrails` directly under the game folder.
-3. Launch a craft with solid boosters. Open the **RPT toolbar icon** in flight to adjust the effect.
+3. Launch a craft. Open the **RPT toolbar icon** in flight to adjust the effect.
 
 **Upgrading?** Keep `GameData/RaymarchedPlumeTrails/PluginData` for your settings. Remove the other files from the old installation before copying the new ones. Remove the legacy `VolumetricContrails` folder if present.
 
@@ -57,10 +53,21 @@ The mod checks GitHub at startup and asks before updating. To disable the check,
 
 ## Tune the flight
 
-- **Smoke sources** · Solid boosters produce trails by default. Turn off the solid-only filter for kerolox, hydrolox and methalox.
+- **Smoke sources** · Every engine leaves a trail that suits its fuel: dense from solid boosters and kerolox, thin from hydrolox. Choose **Solid boosters** under **Which engines smoke** to limit it to them.
 - **Rendering** · Choose a preset in Simple view. Advanced view gives you temporal upscaling, automatic quality and controls for the altitude cutoff.
-- **Flames** · Physical Plumes adds experimental shock diamonds. Real Flames renders glowing soot across a whole engine cluster. Both are off by default.
-- **Lighting** · Try a launch at dusk to see the changing sky colour and the heat haze above the nozzle.
+- **Lighting** · Try a launch at dusk to see the changing sky colour.
+
+### Recommended mods for a full launch
+
+RPT draws the smoke trail behind the rocket. For the launch pad, explosions and impacts, add these. None of them is required.
+
+| Mod | What it adds | Works on |
+| --- | --- | --- |
+| [Volumetric Ground FX](https://github.com/warnix91/Volumetric-Ground-FX/releases) | Launch pad steam, dust and water spray | KSP 1.12.5 |
+| [Volumetric Explosion FX](https://github.com/warnix91/Volumetric-Explosion-FX/releases/latest) | Volumetric explosions, fires and shock waves | KSP 1.12.5 |
+| [Billow](https://github.com/Enutcase/Billow/releases) | Volumetric explosions (with Volumetric Explosion FX), wreckage smoke, dust and splashes. Needs [Harmony 2](https://github.com/KSPModdingLibs/HarmonyKSP/releases) | **KSP Retooled 1.13 or Apoapsis only**, not stock KSP 1.12.5 |
+
+> **Using Billow with RPT?** RPT draws the trail, Billow keeps its explosions, launch pad cloud, dust and splashes. If you prefer the engine smoke of Billow, turn off **Leave a smoke trail** in the RPT window. RPT 2.0.1 and older: turn off **Engine smoke** under **Toggles** in the Billow window, or it replaces the RPT trail.
 
 ### Optional companions
 
@@ -71,6 +78,7 @@ RPT runs on Windows with KSP 1.12.x alone. The following integrations are option
 | Waterfall + Avalanche Plumes | Continue a flame into smoke. RPT hides Avalanche's particle smoke where its trail takes over. |
 | SmokeScreen | Required by Avalanche Plumes. |
 | Scatterer + EVE | Match atmospheric lighting and integrate with cloud layers. |
+| Firefly, Billow | While the RPT reentry glow is on (**Cool things** tab, off by default), these mods do not draw theirs. |
 | ModuleManager | Used by companion mods. Install separately when required. |
 
 ## Help and development

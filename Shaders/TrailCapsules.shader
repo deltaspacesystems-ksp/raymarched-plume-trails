@@ -31,7 +31,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
         //   + 1  B      xyz = the second end, w = its radius
         //   + 2  M      (fade at A, fade at B, density, firmness of the edge)
         //   + 3  H      (heat at A, heat at B, density multiplier at A, at B)      heat: the hot exhaust next to the nozzle
-        //   + 4  K      (soot at A, soot at B, speed at A, at B)                            soot: 0 = white smoke, 1 = black (what the engine type leaves), below 0 = dust of the ground, -1 = all of it
+        //   + 4  K      (soot at A, soot at B, speed at A, at B)                            soot: 0 = white smoke, 1 = black (what the engine type leaves)
         #define TR_SEG_STRIDE 5
 
         // Enumerate the intersected blocks in the same order as the full scan.
@@ -193,13 +193,14 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
         float4 _TrSmCam, _TrSmEx, _TrSmEy, _TrSmEz;       // the camera (world) and the basis of the shadow space (ez = toward the sun)
         float _TrSmOn;                         // 1 = the maps were built this frame
         float _TrSmFar;                        // how much of the smoke far toward the sun (from the maps) the light march of the trail feels
-        static const float kSmBias = 20000.0;  // depths are stored as metres + this (the map reaches 20 km each way from the camera)
+        static const float kSmBias = 200000.0; // depths are stored as metres + this: smoke farther behind the camera than this has a depth below 0, the cleared map kept its 0, and
+                                               // the gap counted as smoke (at 20 km a trail 25 km away was black)
 
         float SmTexelTau(sampler2D tex, float res, float2 ij, float s)
         {
             ij = clamp(ij, 0.0, res - 1.0);
             float4 v = tex2Dlod(tex, float4((ij + 0.5) / res, 0.0, 0.0));
-            if (v.x <= 0.0) return 0.0;
+            if (v.x <= 0.0 || s <= 0.0) return 0.0;
             float lo = 2.0 * kSmBias - v.y;
             return v.x * max(v.z - max(s, lo), 0.0);
         }
@@ -250,6 +251,17 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             }
             return tau;
         }
+            // Pad parcels use the segment bounds but have no cylindrical section.
+            // A and B bound the extra axial extent beyond a sphere of radius r.
+            float ParcelKernel(float3 pa, float3 ab, float l2, float r)
+            {
+                float3 d = pa - 0.5 * ab;
+                float axial2 = dot(d, ab) * dot(d, ab) / max(l2, 1e-8);
+                float major = r + 0.5 * sqrt(l2);
+                float u = saturate(1.0 - max(0.0, dot(d,d) - axial2) / (r*r) - axial2 / (major*major));
+                return u * u * u;
+            }
+
         ENDCG
 
         Tags { "Queue" = "Transparent+4" "RenderType" = "Transparent" "IgnoreProjector" = "True" }
@@ -273,6 +285,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             sampler3D _TrWorleyNoise;              // inverted worley fbm, baked by AssetLoader (the noise of the trail)
             sampler2D_float _CameraDepthTexture;
             float4 _PlumeJitter;
+            float4 _SmokeBodyCentre;               // the middle of the planet (world)
+            float _SmokeSeaClip;                   // distance from it to the surface of the sea, 0 = no sea here
             float4 _SmokeSunDir;
             float4 _SmokeUpDir;
 
@@ -297,7 +311,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             float4 _TrLamp[4];                     // the lights of the flames (EngineLights): xyz = place (trail frame), w = range (m)
             float4 _TrLampCol[4];                  // rgb = colour * intensity, zero = no lamp
             float4 _TrKsa;                         // x = 1: physical lighting (sun scattering + sky light, added, not a palette blend), y = sun brightness, z = sky brightness, w = dark edge
-            float4 _TrGlowCol;                     // rgb = the colour * strength of the glow of the hot exhaust (the heat of the segments: next to the nozzle)
+            float _TrGlow;                         // strength of the glow of the smoke that has just left the flame (the heat of the segments)
             float4 _TrLook6;                       // x = the inner fill: from this profile inward the smoke is solid, not eroded (0 = off)
             float4 _TrTone;                        // physical light only: x = exposure of the film curve (0 = off), y = gamma of the screen
             float4 _TrLook4;                       // x = how much of the extinction the light feels (the light goes deeper than the view ray)
@@ -383,6 +397,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             // temporal upscaling; set by Profile, read right after the main density call
             static float3 gPrevDisp;
             static float3 gFlow;                   // how fast the smoke runs along its jet at the point (m/s), set by Profile
+            static float gFull;                    // the most the smoke at the point can weigh (1 / m), before the noise takes from it, set by Density
             static float gFirm;                    // how crisp the smoke at the point is (1; less where the wind has pulled it apart), set by Profile
             static float gHeat;                    // the heat at the point (the hot exhaust next to the nozzle glows), set by Profile like gPrevDisp
             static float gSoot;                    // the soot at the point (0 = white smoke, 1 = black), set by Profile like gHeat
@@ -396,12 +411,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 return float2(0.0, 0.0);
                 #endif
                 if (_TrLook5.w != 1.0 || _TrLook6.x > 0.0 || _TrLook6.w > 0.5 || _TrFlow.x > 0.0) return float2(0.0, 0.0);      // (the smoke of a pad is hardly eroded)
-                return saturate(float2(0.06 + 0.066 * _TrLook.y, 0.06 + 0.221 * _TrLook.y - 0.24 * (_TrLook3.y + _TrLook5.y)));
+                return saturate(float2(0.06 + 0.066 * _TrLook.y, 0.06 + 0.221 * _TrLook.y - 0.24 * (_TrLook3.y + _TrLook5.y))) * float2(1.0, 0.0);      // (a wide trail has none: a high lobe of its noise reaches the hull)
             }
 
             float _TrFlowReach;                    // how far the pattern is carried in one cycle at most, in radii of the smoke (PadJet.FlowReach)
             static float gLobe;                    // the cauliflower noise at the point, set by Density: the tongues of the fire of a flame trench
-            float3 _TrDust;                        // the colour of the dust (GroundDust.Colour)
             float _TrSootDark;                     // how dark full soot is: the smoke keeps 1 - this of its light (SmokeTuning.TrailSootDarkness)
 
             // the ray against the capsule s: the stretch of the ray that can lie in it (a little too long, never too short)
@@ -594,7 +608,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 gFlow = float3(0.0, 0.0, 0.0);
                 gPrevDisp = float3(0.0, 0.0, 0.0);
                 gHeat = 0.0; gSoot = 0.0;
-                float sumWh = 0.0, sumWf = 0.0, sumWs = 0.0;
+                float sumWh = 0.0, sumWf = 0.0, sumWs = 0.0, field = 0.0;
                 gFirm = 1.0;
                 gap = 1e9; radius = 0.0;
                 float closestSurface = 1e9;
@@ -705,10 +719,15 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float pr = (1.0 - nd) * fade;
                             if (pr <= 0.0) continue;
                             float4 H = _TrSeg[s * TR_SEG_STRIDE + 3];
-                            float weight = pr * LengthShare(l2, r);
+                            // M.w above 3 identifies an independent pad volume.
+                            // Accumulate before erosion so adjacent parcels have one surface.
+                            bool parcel = M.w > 3.0;
+                            float weight = parcel ? ParcelKernel(pa, ab, l2, r) * M.x : pr * LengthShare(l2, r);
+                            if (parcel) field += weight;
                             float w = weight * M.z * lerp(H.z, H.w, h) * _TrLook.x / r;      // the density of this capsule: constant column of smoke / radius
-                            prof = max(prof, pr);
-                            sumP += weight; sumW += w; sumWr += w * r; sumWf += w * M.w;
+                            if (!parcel) prof = max(prof, pr);
+                            sumP += weight; sumW += w; sumWr += w * r;
+                            sumWf += w * (parcel ? M.w - 2.0 : M.w);
                             [branch] if (axisMotionWeight >= 0.0)
                             {
                                 float4 ma = _TrMotion[s * 2], mb = _TrMotion[s * 2 + 1];
@@ -734,7 +753,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 if (viewRay && sumW > 0.0) { gPrevDisp = sumWd / sumW; gHeat = sumWh / sumW; gSoot = sumWs / sumW; }
                 dmul = sumP > 0.0 ? sumW / sumP : 0.0;
                 if (sumW > 0.0) { gFirm = sumWf / sumW; gFlow = sumWv / sumW; }
-                return prof;
+                return max(prof, saturate(field));
             }
 
             // THE DITHERED STEP. The samples of a ray stand on an even ladder, shifted by k (0..1, different per pixel and frame) of the CURRENT step. When the step
@@ -749,7 +768,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             }
 
             // the lobes of the smoke of a pad (gFirm 2) are finer than those of a trail that is hundreds of metres wide
-            float LobeFreq() { return lerp(_TrLook.w, max(_TrLook.w, 0.012), saturate(gFirm - 1.0)); }
+            float PadWhole() { return saturate(2.0 * gFirm - 2.0); }          // 1 = the smoke of a pad: in a trench (PadJet.Whole) and along the ground (PadJet.WholeLow)
+            float PadLow() { return PadWhole() * saturate(4.0 - 2.0 * gFirm); }          // 1 = along the ground
+            float LobeFreq() { return lerp(_TrLook.w, max(_TrLook.w, lerp(0.012, 0.022, PadLow())), PadWhole()); }
 
             // the noise, its scale tied to the radius and blended over two octaves (no popping when the plume grows)
             float ErodeNoise(float3 p, float radius, float foot)
@@ -759,6 +780,30 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float lo = exp2(floor(lg));
                 float bl = frac(lg);
                 return lerp(Nz1(p * lo, NoiseMip(lo, foot)), Nz1(p * lo * 2.0, NoiseMip(lo * 2.0, foot)), bl);
+            }
+
+            // A WIDE TRAIL (not the smoke of a pad, not the thin fresh jet) has a law of its own, from TRAIL_BROAD metres of radius on, fully at 3 x this: ONE noise
+            // cuts the profile from outside inward, as in the trails of KSA. Its octaves already hold lobes of every size; a second layer of small lobes on top
+            // of it had one size, and the smoke looked like balls stuck together. The axis always stays whole: the cut is less deep than the profile is high there.
+            #define TRAIL_BROAD 8.0
+            #define TRAIL_CELL 0.8            // the size of the largest lobes, in radii
+            #define TRAIL_EDGE 0.05           // the depth over which the smoke gets dense
+            #define TRAIL_LIGHT_EDGE 0.12     // ... and the same for the light: as sharp as for the eye, a valley was one flat grey patch with a hard border
+            #define TRAIL_SKY 0.8             // how much of the depth below the hull the sky light feels
+            #define TRAIL_FOOT 0.35           // finer noise for the same step
+            #define TRAIL_SHADE 2.0           // deeper shadows between the lobes
+            #define TRAIL_NOOK 2.5            // the sky light differs from lobe to lobe, so the lobes show in the shadow too
+            #define TRAIL_SKY_DEPTH 3.5       // how fast the sky light fades inward (6 elsewhere): the shaded side was nearly black
+            #define TRAIL_BACK 0.25           // how much of the sky is taken away looking toward the sun (0.55 elsewhere), for the same reason
+            #define TRAIL_SUN 1.20            // ... and the sun that makes up for them
+            #define TRAIL_RIM 0.4             // the least multiple scattering at the rim: a crest is a rim, and it was darker than the valley
+            static float gBroad;              // set by Density
+            float Broad(float radius) { return _TrLook6.w > 0.5 ? 0.0 : smoothstep(TRAIL_BROAD, 3.0 * TRAIL_BROAD, radius) * (1.0 - PadWhole()); }
+            float TrailNoise(float3 p, float radius, float foot)
+            {
+                // three cells of the worley noise fit in one repetition of its texture (AssetLoader.WorleyCells); 0.005 is the default of the noise slider
+                float f = _TrLook.w / 0.005 / (3.0 * TRAIL_CELL * max(radius, 0.2)), lg = log2(f), lo = exp2(floor(lg));
+                return lerp(Nz1(p * lo, NoiseMip(lo, foot)), Nz1(p * lo * 2.0, NoiseMip(lo * 2.0, foot)), frac(lg));
             }
 
             // the three noises of the smoke at a point: x = the erosion, y = the billows, z = the cauliflower
@@ -774,7 +819,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // the cauliflower: a second, smaller scale of lobes on top of the big ones, stronger toward the rim (the core stays solid)
                 float bn2 = 0.5;
                 [branch] if (!lite && (_TrLook5.y > 0.0 || gFirm > 1.0))
+                {
                     bn2 = lerp(Nz1(p * lob * 3.1 + 13.3, NoiseMip(lob * 3.1, foot)), Nz1(p * lob * 6.2 + 13.3, NoiseMip(lob * 6.2, foot)), frac(lgb));
+                }
                 return float3(n, bn, bn2);
             }
 
@@ -796,29 +843,54 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 return lerp(fixedLobes, mixed, share);
             }
 
+            // Pad jets need a broken outline even at small radii. Displace the
+            // surface around the median of the Worley noise, keeping the core
+            // connected without putting a smooth skin over the valleys.
+            float PadProfile(float prof, float3 lobes, float low)
+            {
+                float3 noise = saturate(lobes) - 0.43;
+                float relief = noise.y * lerp(max(_TrLook3.y, 1.35), 1.05, low)
+                             + noise.z * max(_TrLook5.y, 0.50);
+                float erosion = saturate(_TrLook.y);
+                float offset = relief + noise.x * erosion;
+                float edge = prof - (0.18 + 0.14 * erosion);
+                // Limit protrusions at the capsule boundary and keep the
+                // deepest valleys out of the central third of the jet.
+                // At low erosion, limit both peaks and valleys. Otherwise a
+                // protrusion can stand clear of the next recessed sample.
+                float displaced = edge + clamp(offset, -0.29, 0.24) * smoothstep(0.0, 0.32, prof)
+                                      * lerp(0.22, 1.0, smoothstep(0.2, 0.8, erosion));
+                return lerp(displaced, edge, smoothstep(0.46, 0.78, prof));
+            }
+
             float Density(float3 p, out float prof, out float radius, out float noiseProf, out float gap, out float samplingRadius, bool lite, bool viewRay, float axisMotionWeight, float foot)
             {
                 float dmul;
                 prof = Profile(p, viewRay, axisMotionWeight, radius, dmul, gap, samplingRadius);
-                noiseProf = 0.0;
+                noiseProf = 0.0; gFull = dmul;
                 if (viewRay && gap > 0.0) prof = 0.0;          // in the empty skin of every capsule here
                 if (prof <= 0.0) return 0.0;
+                // A long step through empty space says nothing about the scale
+                // of the first billows on the surface of a pad jet.
+                if (gFirm > 1.0) foot = min(foot, (viewRay ? 0.04 : 0.08) * radius);
                 if (_TrCostView > 0.5) gNoiseEvaluations++;
+                gBroad = Broad(radius);
+                foot *= lerp(1.0, TRAIL_FOOT, gBroad);
                 float flowShare = _TrFlow.x > 0.0 ? smoothstep(3.0, 9.0, length(gFlow)) : 0.0;
                 float3 lobes = float3(0.5, 0.5, 0.5);
-                [branch] if (flowShare < 1.0) lobes = Lobes(p, radius, foot, lite);
+                [branch] if (flowShare < 1.0 && gBroad < 1.0) lobes = Lobes(p, radius, foot, lite);
                 [branch] if (flowShare > 0.0) lobes = FlowingLobes(p, radius, foot, lite, lobes, flowShare);
                 float n = lobes.x, bn = lobes.y, bn2 = lobes.z;
                 gLobe = bn2;
                 // young, thin smoke is a smooth column: the lobes grow with the radius (otherwise a thread of radius 5 m is a string of beads)
-                float young = smoothstep(0.0, 18.0, radius);
                 // the smoke of a pad always has its billows: with a trail set to be smooth it came as two bare balls
-                float whole = saturate(gFirm - 1.0);
-                float lobe = (bn - 0.5) * max(_TrLook3.y, 1.8 * whole) * young + (bn2 - 0.5) * max(_TrLook5.y, 0.4 * whole) * young * (1.0 - 0.6 * prof);
+                float whole = PadWhole(), low = PadLow();
+                float young = smoothstep(0.0, lerp(18.0, 5.0, whole), radius);
+                float lobe = (bn - 0.5) * lerp(max(_TrLook3.y, 1.8 * whole), 1.0, low) * young + (bn2 - 0.5) * max(_TrLook5.y, 0.4 * whole) * young * (1.0 - 0.6 * prof);
                 // a lobe grows out of the body: far out on the rim, where none is left, it was a torn piece on its own, ahead of the cloud that filled in after it
                 if (lobe > 0.0) lobe *= saturate(3.0 * prof);
                 // THE SMOKE OF A PAD IS ONE CLOUD (PadJet.Whole): the noise makes hills and valleys on it, but no hole goes through to its middle
-                lobe = max(lobe, -prof * lerp(1.0, 0.68, whole));
+                lobe = max(lobe, -prof * lerp(lerp(1.0, 0.68, whole), 0.45, low));      // (a deep valley in the low cloud was a black pit)
                 float shape = saturate(prof + lobe - 0.06);
                 // the erosion is weaker on a thin young jet (a few metres): the noise is tied to the radius, so a full erosion there broke it into beads
                 // Keep the existing edge erosion, but leave more continuous fog in
@@ -833,7 +905,22 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 noiseProf = eroded;
                 float profIn = prof;
                 if (softLaw) eroded = max(eroded, smoothstep(0.35, 0.8, profIn) * (1.0 - young));
-                prof = shape;
+                if (whole > 0.0)
+                {
+                    float pad = PadProfile(profIn, lobes, low);
+                    eroded = lerp(eroded, pad, whole);
+                    noiseProf = lerp(noiseProf, pad, whole);
+                }
+                float broad = gBroad;
+                [branch] if (broad > 0.0)
+                {
+                    n = TrailNoise(p, radius, foot);
+                    gLobe = lerp(gLobe, n, broad);
+                    eroded = lerp(eroded, profIn - min(_TrLook.y, 0.9) * (1.0 - n), broad);
+                    noiseProf = eroded;
+                }
+                // how deep a point lies: on a wide trail below the hull, not below the lobe, so the valleys between the lobes get less of the sky
+                prof = lerp(shape, profIn * TRAIL_SKY, broad);
                 // the LIGHT feels a softer edge than the eye: with a sharp edge the self-shadow turns binary (full light / full shadow with a crisp border) and the
                 // sunlit lobes read as flat plates torn like paper, most of all looking toward the sun; a soft edge for the light march gives a penumbra
                 float sharpEff = (lite && _TrLook6.z > 0.0) ? min(_TrLook.z, _TrLook6.z) : _TrLook.z;
@@ -842,6 +929,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // they reach the body of the smoke. High sharpness still keeps detail.
                 float feather = lerp(0.98, 0.60, saturate(sharpEff));
                 float core = (softLaw ? smoothstep(0.0, feather, eroded) : saturate(eroded / max(1.0 - sharpEff, 0.02))) * dmul;
+                // The linear ramp leaves a veil of weak extinction on long
+                // grazing rays. Start the pad ramp with zero slope instead.
+                float padWidth = softLaw ? feather : lerp(0.46, 0.13, saturate(sharpEff));
+                core = lerp(core, smoothstep(0.0, lerp(padWidth, lite ? TRAIL_LIGHT_EDGE : TRAIL_EDGE, broad), eroded) * dmul, max(whole, broad));
                 // THE INNER FILL: the noise shapes the surface, not the inside. Eroded deep inside, the thin smoke showed the contours of the noise through
                 // itself (plates and terraces); from the fill profile inward it fades to a solid core
                 if (_TrLook6.x > 0.0) core = max(core, smoothstep(_TrLook6.x, min(_TrLook6.x + 0.3, 1.0), profIn + (n - 0.5) * _TrLook6.y) * dmul);      // its edge is moved by the noise too: a smooth fill edge showed as a straight band where the lobes were eroded
@@ -917,6 +1008,12 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 float eye = LinearEyeDepth(raw0);
                 float3 camFwd = -UNITY_MATRIX_V[2].xyz;
                 float tScene = raw0 > 0.0 ? eye / max(dot(Dw, camFwd), 1e-4) : 1e9;
+                // the sea leaves no depth: seen from above it, nothing is drawn under its surface
+                if (_SmokeSeaClip > 0.0)
+                {
+                    float3 fromMiddle = _WorldSpaceCameraPos - _SmokeBodyCentre.xyz; float high = length(fromMiddle) - _SmokeSeaClip, falls = -dot(fromMiddle, Dw), below = high * (high + 2.0 * _SmokeSeaClip), hit = falls * falls - below;
+                    if (high > 0.0 && falls > 0.0 && hit > 0.0) tScene = min(tScene, below / (falls + sqrt(hit)));
+                }
 
                 float tmin = tScene, tmax = 0.0;
                 #if defined(RPT_TRAIL_PHYSICAL_SINGLE_BLOCK)
@@ -954,6 +1051,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                 // faster than white noise would (a hash of the pixel looks like sandpaper)
                 float ign = frac(52.9829189 * frac(dot(i.pos.xy, float2(0.06711056, 0.00583715))));
                 float ditherK = frac(ign + 0.61803398875 * _PlumeJitter.z + 0.7548776662 * _PlumeJitter.w);
+                // Rapidly expanding pad smoke has little usable history. Limit
+                // the offset so neighbouring rays cannot skip opposite sides of its rim.
+                if (_TrFlow.x > 0.0) ditherK = lerp(0.5, ditherK, 0.18);
                 // The first sample stays at the start of the ray (a two metre dither here jumped past a newborn sub-metre root); the steps after it are dithered.
                 float tt = tmin + 0.05 * ditherK;
                 float lightJit = frac(ign * 1.7 + 0.3247179572 * _PlumeJitter.z);
@@ -986,7 +1086,9 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     float3 pdisp = gPrevDisp;
                     float heat = gHeat;
                     float soot = gSoot;
+                    float broad = gBroad;
                     float lobe = gLobe;
+                    float full = gFull;
                     // the step: 0.075 of the radius here + 0.002 of the distance (the longer the further, like the trail renderer of KSA), longer by up to 2x while the ray is
                     // nearly opaque (what lies behind barely shows); the level of detail slider raises the distance share
                     float stepDistanceScale = 0.002 * (1.0 + _TrLod);
@@ -1026,7 +1128,11 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                     // minimum skipped them and produced camera-dependent separated blobs.
                     ds = max(clamp((0.075 * stepRadius + tt * stepDistanceScale) * lowT, 0.1, 80.0), min((tmax - tt) / float(max(maxSteps - k, 1)), stepRadius * 0.35));
                     // No smoke here yet: the more the noise takes away (nprof), the farther the next smoke
+                    // THIN SMOKE (the old cloud of a pad) lets the ray through to its end, and cost the most though it shows the least: a step there covers a set share of what
+                    // the smoke can hide. By the most it can weigh here, not by the density of the sample: the rim of firm smoke keeps its short steps
+                    ds = max(ds, min(0.08 / max(full, 1e-5), 0.2 * stepRadius));
                     if (den <= 0.0005) ds = max(ds, stepRadius * min(-0.35 * nprof, 0.2));
+                    if (gFirm > 1.0 && T > 0.5) ds *= 0.65;
                     float whole = ds;
                     ds = min(ds, nearStep);
                     // This sample stands for the stretch to the next one. NOT cut where the list of capsules ends (the next sample takes a new one): cut there, the
@@ -1086,6 +1192,8 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         float lightStepsToSave = max(0.0, min(float(sunSamples - 2), sunSamples >= 6 ? 2.0 : 1.0));
                         sunSamples -= (int)ceil(lightStepsToSave * matureLightLod - ditherK);
                         #endif
+                        // smoke too thin to shade itself needs no long light march
+                        sunSamples = min(sunSamples, max(2, (int)ceil(5.0 * full * Ls * _TrLook4.x)));
                         // a ray that is nearly opaque needs less of the light (its sample shows little): fewer steps, never under two
                         sunSamples = min(sunSamples, max(2, (int)ceil(float(sunSamples) * T * (2.0 - T))));
                         [branch] if (sampleSun && (any(sunMask != 0u) || _TrDebug > 1.5))
@@ -1110,7 +1218,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         // so the stretch the march has just covered is not counted twice
                         [branch] if (sampleSun && _TrSmOn > 0.5 && _TrSmFar > 0.0)
                             dl += _TrSmFar * TrailMapTau(mul(p, R) + _TrAnchorW.xyz + sunWorld * Ls);
-                        dl *= _TrLook4.x;      // the light is scattered forward and around: it goes much deeper than the extinction of the view ray says
+                        dl *= _TrLook4.x * lerp(1.0, TRAIL_SHADE, broad);      // the light is scattered forward and around: it goes much deeper than the extinction of the view ray says
                         float edge = lerp(_TrLook2.z, 1.0, saturate(prof));              // the dark edge: the rim gets little of the multiple scattering
                         // how much of the sun gets here: the direct beam (beer) and the multiple scattering (softer, goes deeper), the rim gets little of the latter (the dark edge);
                         // the forward lobe adds a silver lining when the smoke is between the eye and the sun
@@ -1149,7 +1257,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             // smoke is soft and bright inside), the latter weaker at the rim (dark edge); PLUS the sky, blocked by the smoke around the point
                             // (the core gets less than the rim). The colours are the sun's and the sky's at the place of the smoke (Scatterer).
                             // the noise is part of the depth: the crest of every lobe is a rim of its own, so the lobes shade each other
-                            float edgeK = lerp(_TrKsa.w, 1.0, smoothstep(0.0, 1.0, saturate(prof + nprof)));
+                            float edgeK = lerp(max(_TrKsa.w, TRAIL_RIM * broad), 1.0, smoothstep(0.0, 1.0, saturate(prof + nprof)));
                             // An unresolved density peak should still receive broad scattered light.
                             float directT = exp(-dl);
                             // LOOKING TOWARD THE SUN the eye sees the shaded side: the flat sky light there drowned the shape of the billows. Only in this view
@@ -1164,10 +1272,10 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float cloudT = EveCloudLight(mul(transpose(R), p) + _TrAnchorW.xyz, normalize(mul(transpose(R), sunL)));
                             // Broad sky light follows the smooth profile, not individual
                             // noise peaks that were producing bright and dark patches.
-                            float skyDepth = prof * 6.0;             // at 3 the valleys between the lobes were as bright as their crests
+                            float skyDepth = prof * lerp(6.0, TRAIL_SKY_DEPTH, broad);             // at 3 the valleys between the lobes were as bright as their crests
                             // Under a cloud the smoke is grey, never black (KSP draws in gamma space: a small value is black on the screen): the cloud scatters
                             // part of the sun down, and the sky light stays for the most part
-                            lit = sunCol * (sc * _TrKsa.y * day * lerp(0.15, 1.0, cloudT)) + skyAmb * (lerp(1.0 - 0.55 * back, 1.0, BeerMS(dl)) * BeerMS(skyDepth) * _TrKsa.z * lerp(0.7, 1.0, cloudT));
+                            lit = sunCol * (sc * _TrKsa.y * lerp(1.0, TRAIL_SUN, broad) * day * lerp(0.15, 1.0, cloudT)) + skyAmb * (lerp(1.0 - lerp(0.55, TRAIL_BACK, broad) * back, 1.0, BeerMS(dl)) * BeerMS(skyDepth) * _TrKsa.z * lerp(0.7, 1.0, cloudT)) * max(1.0 + broad * TRAIL_NOOK * (lobe - 0.45), 0.4);
                         }
                         lit *= _TrTint.rgb;
                         [branch] if (max(lamps.r, lamps.g) > 0.0)
@@ -1204,10 +1312,15 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         lit += sunCol * (exp(-dl * 1.6) * directPh * _TrLook5.x * day) * (1.0 - TRAIL_PHYSICAL);      // (the physical light has its own direct lobe)
                         float stepT = exp(-den * stretch);
                         float a = 1.0 - stepT;
-                        // THE HOT EXHAUST GLOWS: next to the nozzle the gas is still hot (a light of its own, not lit), orange fading into the grey smoke;
-                        // the heat is squared so the glow dies quickly, and the hottest part is a little whiter
-                        float h2 = heat * heat, sunless = 0.35;
-                        float3 glow = _TrGlowCol.rgb * float3(1.0, 0.72, 0.5) * h2;         // pulled toward orange: the flame colour alone read as a yellow lamp
+                        // THE HOT EXHAUST GLOWS: light ADDED to the lit smoke, white-hot out of the flame and a warm cast further on. It never takes the place of the smoke's own
+                        // light: orange mixed into the grey of unlit smoke read as sand. The edge and the crests of the lobes, which meet the air, cool first
+                        float h2 = 0.0, sunless = 0.35;
+                        float3 glow = float3(0.0, 0.0, 0.0);
+                        [branch] if (heat > 0.001 && _TrGlow > 0.0)
+                        {
+                            float hot = saturate(1.2 * heat - 0.5 * lobe - 0.25 * (1.0 - saturate(prof * 2.0)));
+                            glow = lerp(float3(0.55, 0.20, 0.05), float3(1.3, 1.05, 0.75), smoothstep(0.35, 0.95, hot)) * smoothstep(0.0, 0.7, hot) * _TrGlow;
+                        }
                         // negative heat = the fire that a flame trench of a pad throws out: it has a colour of its own and breaks up into tongues at its end (the air
                         // cools it unevenly), and it burns even with the glow at the nozzle switched off
                         [branch] if (heat < 0.0)
@@ -1218,7 +1331,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                         }
                         // hot gas scatters little sunlight (it is a thin, glowing gas, not yet soot and droplets): the glow takes over, the colour stays orange
                         // SOOT absorbs: the dark smoke of a fuel-rich engine returns less of the light that reaches it (the glow of the hot gas is its own light)
-                        float3 dL = T * a * (lit * (1.0 - sunless * h2) * (soot < 0.0 ? lerp(float3(1.0, 1.0, 1.0), _TrDust, saturate(-soot)) : 1.0 - _TrSootDark * saturate(soot)) + glow);      // 0.85 left the hot gas next to the nozzle nearly black where its glow is weak
+                        float3 dL = T * a * (lit * (1.0 - sunless * h2) * (1.0 - _TrSootDark * saturate(soot)) + glow);      // 0.85 left the hot gas next to the nozzle nearly black where its glow is weak
                         L += dL;
                         float wgt = T * a;
                         distAcc += tt * wgt; distW += wgt; dispAcc += wgt * pdisp;
@@ -1336,7 +1449,7 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
             // the coarse density of the smoke at a point (the profile of the capsules, no noise) and the distance to the nearest bound (for the step)
             float CoarseDensity(float3 p, uint2 blockMask, out float gap, out float radius)
             {
-                float best = 0.0;
+                float best = 0.0, parcelDensity = 0.0;
                 gap = 1e9; radius = 1e9;
                 while (any(blockMask != 0u))
                 {
@@ -1368,11 +1481,13 @@ Shader "RaymarchedPlumeTrails/TrailCapsules"
                             float pr = (1.0 - sqrt(d2) / r) * lerp(M.x, M.y, h);
                             float4 H = _TrSeg[s * TR_SEG_STRIDE + 3];
                             float density = saturate(pr * 2.2) * M.z * lerp(H.z, H.w, h) * _TrLook.x / max(r, 0.5);
-                            best = max(best, density);
+                            if (M.w > 3.0)
+                                parcelDensity += ParcelKernel(pa, ab, l2, r) * M.x * M.z * H.z * _TrLook.x / max(r, 0.5);
+                            else best = max(best, density);
                         }
                     }
                 }
-                return best;
+                return max(best, parcelDensity);
             }
 
             float IGNs(float2 p) { return frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))); }
