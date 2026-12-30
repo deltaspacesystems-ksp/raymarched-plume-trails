@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="site/assets/banner.jpg" width="100%" alt="Raymarched Plume Trails · Volumetric rocket smoke, from ignition to burnout">
+  <img src="site/assets/banner.jpg" width="100%" alt="Raymarched Plume Trails">
 </p>
 
 <h1 align="center"><img src="Icons/logo.png" height="32" alt=""> Raymarched Plume Trails</h1>
